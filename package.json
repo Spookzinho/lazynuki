@@ -1,0 +1,26 @@
+{
+  "name": "lazynuki",
+  "version": "0.1.0",
+  "private": true,
+  "description": "LazyNuki — Open-source cozy voice, video, chat & high-quality 1080p@60fps screen-sharing rooms.",
+  "license": "MIT",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "dev": "concurrently -k -n SHARED,SERVER,WEB -c magenta,cyan,green \"npm -w @lazynuki/shared run dev\" \"npm -w @lazynuki/server run dev\" \"npm -w @lazynuki/web run dev\"",
+    "build": "npm -w @lazynuki/shared run build && npm -w @lazynuki/web run build && npm -w @lazynuki/server run build",
+    "start": "npm -w @lazynuki/server run start",
+    "typecheck": "npm -w @lazynuki/shared run typecheck && npm -w @lazynuki/server run typecheck && npm -w @lazynuki/web run typecheck",
+    "test": "npm -w @lazynuki/shared run test && npm -w @lazynuki/server run test && npm -w @lazynuki/web run test"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2",
+    "typescript": "^5.8.2",
+    "vitest": "^5.1.2"
+  }
+}

@@ -1,0 +1,209 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Outfit", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  --font-pixel: "Silkscreen", monospace;
+
+  /* Multi-tone Flat Pastel Lilac & Twilight Plum Palette */
+  --color-deep: #141022;
+  --color-rail: #1c1630;
+  --color-panel: #241d3d;
+  --color-tile: #2f254f;
+  --color-selected: #3e3169;
+  --color-border-frame: #544387;
+  --color-border-bright: #7d68ba;
+
+  --color-lilac: #c8b6ff;
+  --color-wisteria: #ddd1ff;
+  --color-lavender: #a78bfa;
+  --color-plum-soft: #8c6fe6;
+  --color-blush: #f7b2d9;
+  --color-star: #fde68a;
+  --color-coral: #fca5a5;
+  --color-mint: #a7f3d0;
+
+  --color-ink: #f7f3ff;
+  --color-ink-secondary: #cdc2e8;
+  --color-ink-muted: #9c8cc4;
+}
+
+@layer base {
+  :root {
+    color-scheme: dark;
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+    min-height: 100dvh;
+    background-color: var(--color-deep);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    caret-color: var(--color-lilac);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  button,
+  a,
+  input,
+  select {
+    touch-action: manipulation;
+  }
+
+  *:focus-visible {
+    outline: 2px solid var(--color-lilac);
+    outline-offset: 2px;
+  }
+
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: #141022;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: #43356e;
+    border-radius: 2px;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: #614e9c;
+  }
+}
+
+.font-pixel {
+  font-family: var(--font-pixel);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Cozy Indie RPG Pixel-Squared Surfaces (Zero modern SaaS gradients) */
+.pixel-box {
+  border-radius: 4px;
+  border: 2px solid #544387;
+  box-shadow:
+    inset 0 2px 0 rgba(221, 209, 255, 0.08),
+    inset 0 -2px 0 rgba(10, 7, 18, 0.35),
+    0 4px 0 rgba(10, 7, 18, 0.55);
+}
+
+.pixel-panel {
+  border-radius: 4px;
+  border: 2px solid #483975;
+  box-shadow: inset 0 2px 0 rgba(221, 209, 255, 0.06);
+}
+
+.pixel-input {
+  border-radius: 4px;
+  border: 2px solid #483975;
+  background-color: #130f21;
+  box-shadow: inset 0 2px 0 rgba(8, 5, 16, 0.55);
+}
+
+.pixel-input:focus {
+  border-color: #c8b6ff;
+  outline: none;
+}
+
+.pixel-btn {
+  border-radius: 4px;
+  border: 2px solid #5a4891;
+  border-bottom-width: 4px;
+  transition: transform 75ms ease, background-color 120ms ease, border-color 120ms ease;
+}
+
+.pixel-btn:active:not(:disabled) {
+  transform: translateY(2px);
+  border-bottom-width: 2px;
+}
+
+.pixel-btn-primary {
+  border-radius: 4px;
+  background-color: #c8b6ff;
+  color: #161126;
+  border: 2px solid #e7deff;
+  border-bottom: 4px solid #8a70d6;
+  transition: transform 75ms ease, background-color 120ms ease;
+}
+
+.pixel-btn-primary:hover:not(:disabled) {
+  background-color: #ddd1ff;
+}
+
+.pixel-btn-primary:active:not(:disabled) {
+  transform: translateY(2px);
+  border-bottom-width: 2px;
+}
+
+.pixel-btn-danger {
+  border-radius: 4px;
+  background-color: #3d1f35;
+  color: #fecdd3;
+  border: 2px solid #9f4463;
+  border-bottom: 4px solid #6b2640;
+  transition: transform 75ms ease, background-color 120ms ease, color 120ms ease;
+}
+
+.pixel-btn-danger:hover:not(:disabled) {
+  background-color: #fb7185;
+  color: #161126;
+  border-color: #fecdd3;
+  border-bottom-color: #be123c;
+}
+
+.pixel-btn-danger:active:not(:disabled) {
+  transform: translateY(2px);
+  border-bottom-width: 2px;
+}
+
+@keyframes firefly-drift {
+  0%,
+  100% {
+    transform: translate3d(0px, 0px, 0) scale(0.85);
+    opacity: 0.35;
+  }
+  30% {
+    transform: translate3d(14px, -20px, 0) scale(1.25);
+    opacity: 1;
+  }
+  65% {
+    transform: translate3d(-12px, -32px, 0) scale(0.95);
+    opacity: 0.65;
+  }
+}
+
+@keyframes campfire-glow {
+  0%,
+  100% {
+    opacity: 0.58;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.85;
+    transform: scale(1.07);
+  }
+}
+
+.animate-firefly {
+  animation: firefly-drift var(--ff-dur, 6.5s) ease-in-out var(--ff-delay, 0s) infinite;
+}
+
+.animate-campfire-glow {
+  animation: campfire-glow 1.35s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-firefly,
+  .animate-campfire-glow {
+    animation: none;
+  }
+}
