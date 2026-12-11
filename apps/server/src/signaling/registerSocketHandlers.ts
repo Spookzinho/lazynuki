@@ -250,6 +250,8 @@ export function registerSocketHandlers(
         description: parsed.data.description,
         candidate: parsed.data.candidate,
         trackMeta: parsed.data.trackMeta,
+        streamMap: parsed.data.streamMap,
+        trackKinds: parsed.data.trackKinds,
       });
     });
 

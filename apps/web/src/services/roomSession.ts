@@ -12,13 +12,14 @@ import {
 } from '@lazynuki/shared';
 import { AudioMixer } from '../media/AudioMixer';
 import type { MediaTransportAdapter } from '../media/MediaTransportAdapter';
-import { P2PMeshTransport } from '../media/P2PMeshTransport';
+import { P2PMeshTransport, type IncomingSignal } from '../media/P2PMeshTransport';
 import { useProfileStore } from '../store/profileStore';
 import { useRoomStore } from '../store/roomStore';
 
 class RoomSessionController {
   private socket: Socket | null = null;
   private transport: MediaTransportAdapter | null = null;
+  private bufferedSignals: IncomingSignal[] = [];
   private readonly mixer = new AudioMixer();
   private micTrack: MediaStreamTrack | null = null;
   private camTrack: MediaStreamTrack | null = null;
@@ -62,7 +63,25 @@ class RoomSessionController {
     });
 
     socket.on('participant:media', (payload: { socketId: string; media: MediaState }) => {
-      useRoomStore.getState().updateParticipantMedia(payload.socketId, payload.media);
+      const store = useRoomStore.getState();
+      const wasSharing =
+        store.room?.participants.find((p) => p.socketId === payload.socketId)?.media.screenSharing ??
+        false;
+      store.updateParticipantMedia(payload.socketId, payload.media);
+      // Only clear remote screen on an explicit true -> false stop transition (avoids VAD race)
+      if (wasSharing && !payload.media.screenSharing && store.remoteStreams[payload.socketId]?.screen) {
+        store.removeRemoteStream(payload.socketId, 'screen');
+        this.mixer.detachRemoteStream(`${payload.socketId}:screen`);
+      }
+    });
+
+    // Buffer early WebRTC signals that arrive while ICE servers are still loading
+    socket.on('rtc:signal', (signal: IncomingSignal) => {
+      if (!this.transport) {
+        if (this.bufferedSignals.length < 120) {
+          this.bufferedSignals.push(signal);
+        }
+      }
     });
 
     socket.on('peer:left', ({ socketId }: { socketId: string }) => {
@@ -154,6 +173,9 @@ class RoomSessionController {
 
   private async enterRoomSession(socket: Socket, snapshot: RoomSnapshot): Promise<void> {
     const prefs = useProfileStore.getState().prefs;
+    this.mixer.onAudioBlockedChange((blocked) => {
+      useRoomStore.getState().setAudioBlocked(blocked);
+    });
     this.mixer.bindTabletAudioUnlock();
     this.mixer.setSfxEnabled(prefs.sfxEnabled);
     this.activePresetId = prefs.defaultScreenPreset;
@@ -177,7 +199,7 @@ class RoomSessionController {
     useRoomStore.getState().setHasTurn(iceServers.hasTurn);
 
     this.transport?.destroy();
-    this.transport = new P2PMeshTransport({
+    const mesh = new P2PMeshTransport({
       socket,
       mySocketId: socket.id!,
       iceServers: iceServers.iceServers,
@@ -199,17 +221,26 @@ class RoomSessionController {
           useRoomStore.getState().setLocalScreenStream(null);
           useRoomStore.getState().setTheaterMode(false);
           useRoomStore.getState().setScreenMinimized(false);
-          this.patchLocalMedia({ screenSharing: false, screenQualityLabel: undefined });
+          this.patchLocalMedia({ screenSharing: false, screenQualityLabel: undefined }, { screenQualityLabel: null });
           useRoomStore.getState().showToast('Transmissão de tela encerrada.');
         },
       },
     });
+    this.transport = mesh;
 
     this.attachPushToTalkListeners();
 
-    // Try acquiring microphone automatically (gracefully falls back to muted if no mic/permission)
+    // Try acquiring microphone automatically BEFORE syncing & replaying signals so the initial offer includes mic
     await this.initMicrophone();
     this.syncTransportPeers(snapshot);
+
+    if (this.bufferedSignals.length > 0) {
+      const queued = [...this.bufferedSignals];
+      this.bufferedSignals = [];
+      for (const sig of queued) {
+        mesh.handleSignal(sig);
+      }
+    }
     this.mixer.playChime('join');
   }
 
@@ -419,7 +450,7 @@ class RoomSessionController {
     if (store.focusedScreenSocketId === this.socket?.id) {
       store.setFocusedScreenSocketId(null);
     }
-    this.patchLocalMedia({ screenSharing: false, screenQualityLabel: undefined });
+    this.patchLocalMedia({ screenSharing: false, screenQualityLabel: undefined }, { screenQualityLabel: null });
   }
 
   async createChannel(
@@ -487,6 +518,15 @@ class RoomSessionController {
     useRoomStore.getState().setMasterVolume(volume0To2);
   }
 
+  async unlockAudio(): Promise<void> {
+    await this.mixer.unlockAudio();
+  }
+
+  reconnectWebRtc(): void {
+    this.transport?.reconnectAllPeers();
+    useRoomStore.getState().showToast('Reconectando áudio e vídeo WebRTC...');
+  }
+
   async sendChat(channelId: string, text: string, imageDataUrl?: string): Promise<ActionAck> {
     const socket = this.ensureSocket();
     return new Promise((resolve) => {
@@ -503,6 +543,7 @@ class RoomSessionController {
     this.socket?.emit('room:leave');
 
     this.mixer.stopLocalVad();
+    this.bufferedSignals = [];
     this.transport?.destroy();
     this.transport = null;
 
@@ -527,12 +568,15 @@ class RoomSessionController {
     window.history.replaceState(null, '', '/');
   }
 
-  private patchLocalMedia(patch: Partial<MediaState>): void {
+  private patchLocalMedia(
+    patch: Partial<MediaState>,
+    wireOverrides?: Record<string, unknown>,
+  ): void {
     this.localMediaState = { ...this.localMediaState, ...patch };
     const myId = this.socket?.id;
     if (myId) {
       useRoomStore.getState().updateParticipantMedia(myId, { ...this.localMediaState });
-      this.socket?.emit('media:state', patch);
+      this.socket?.emit('media:state', wireOverrides ? { ...patch, ...wireOverrides } : patch);
     }
   }
 

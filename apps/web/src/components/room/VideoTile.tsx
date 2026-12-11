@@ -20,13 +20,30 @@ export const VideoStream: FC<VideoStreamProps> = ({
   const internalRef = useRef<HTMLVideoElement | null>(null);
 
   useEffect(() => {
-    const el = internalRef.current;
+    const el = internalRef.current as (HTMLVideoElement & { playsInline?: boolean }) | null;
     if (!el) return;
+
+    el.muted = muted;
+    el.playsInline = true;
+    el.setAttribute('playsinline', '');
+    if (muted) {
+      el.setAttribute('muted', '');
+    }
+
     if (el.srcObject !== stream) {
       el.srcObject = stream;
     }
-    void el.play().catch(() => {});
-  }, [stream]);
+
+    const tryPlay = () => {
+      void el.play().catch(() => {});
+    };
+
+    tryPlay();
+    el.addEventListener('loadedmetadata', tryPlay);
+    return () => {
+      el.removeEventListener('loadedmetadata', tryPlay);
+    };
+  }, [stream, muted]);
 
   return (
     <video

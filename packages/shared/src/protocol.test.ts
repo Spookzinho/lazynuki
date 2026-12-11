@@ -6,6 +6,7 @@ import {
   RtcSignalPayloadSchema,
   SCREEN_QUALITY_PRESETS,
   SendChatPayloadSchema,
+  UpdateMediaStatePayloadSchema,
   UserProfileSchema,
 } from './index.js';
 
@@ -92,5 +93,12 @@ describe('@lazynuki/shared', () => {
       },
     });
     expect(hugeSdp.success).toBe(false);
+  });
+
+  it('keeps omitted fields undefined in UpdateMediaStatePayloadSchema so VAD does not clobber screenSharing', () => {
+    const patch = UpdateMediaStatePayloadSchema.parse({ speaking: true });
+    expect(patch).toEqual({ speaking: true });
+    expect(patch.screenSharing).toBeUndefined();
+    expect(patch.micMuted).toBeUndefined();
   });
 });

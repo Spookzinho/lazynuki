@@ -36,6 +36,7 @@ export interface TransportCallbacks {
 export interface MediaTransportAdapter {
   syncPeers(remoteSocketIds: string[]): void;
   removePeer(remoteSocketId: string): void;
+  reconnectAllPeers(): void;
   setLocalAudioTrack(track: MediaStreamTrack | null): Promise<void>;
   setLocalCameraTrack(track: MediaStreamTrack | null): Promise<void>;
   startScreenShare(

@@ -30,6 +30,7 @@ interface RoomStore {
   screenMinimized: boolean;
   statsOpen: boolean;
   mixerOpen: boolean;
+  audioBlocked: boolean;
   focusedScreenSocketId: string | null;
   toast: string | null;
 
@@ -55,6 +56,7 @@ interface RoomStore {
   setScreenMinimized: (minimized: boolean) => void;
   setStatsOpen: (open: boolean) => void;
   setMixerOpen: (open: boolean) => void;
+  setAudioBlocked: (blocked: boolean) => void;
   setFocusedScreenSocketId: (socketId: string | null) => void;
   showToast: (msg: string) => void;
   resetRoomState: () => void;
@@ -86,6 +88,7 @@ export const useRoomStore = create<RoomStore>((set, get) => ({
   screenMinimized: false,
   statsOpen: false,
   mixerOpen: false,
+  audioBlocked: false,
   focusedScreenSocketId: null,
   toast: null,
 
@@ -248,6 +251,7 @@ export const useRoomStore = create<RoomStore>((set, get) => ({
     })),
   setStatsOpen: (statsOpen) => set((state) => ({ statsOpen, mixerOpen: statsOpen ? false : state.mixerOpen })),
   setMixerOpen: (mixerOpen) => set((state) => ({ mixerOpen, statsOpen: mixerOpen ? false : state.statsOpen })),
+  setAudioBlocked: (audioBlocked) => set({ audioBlocked }),
   setFocusedScreenSocketId: (focusedScreenSocketId) => set({ focusedScreenSocketId }),
 
   showToast: (msg) => {
@@ -272,6 +276,7 @@ export const useRoomStore = create<RoomStore>((set, get) => ({
       screenMinimized: false,
       statsOpen: false,
       mixerOpen: false,
+      audioBlocked: false,
       focusedScreenSocketId: null,
     }),
 }));

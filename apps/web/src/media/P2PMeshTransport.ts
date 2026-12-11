@@ -12,7 +12,7 @@ import {
   enhanceOpusStereoSdp,
 } from './sdpHelpers';
 
-interface IncomingSignal {
+export interface IncomingSignal {
   fromSocketId: string;
   description?: RTCSessionDescriptionInit;
   candidate?: RTCIceCandidateInit | null;
@@ -20,6 +20,11 @@ interface IncomingSignal {
     streamId: string;
     kind: StreamKind;
   };
+  streamMap?: {
+    camera?: string;
+    screen?: string;
+  };
+  trackKinds?: Record<string, StreamKind>;
 }
 
 interface PreviousBytesSample {
@@ -34,13 +39,18 @@ interface PeerSlot {
   pc: RTCPeerConnection;
   polite: boolean;
   makingOffer: boolean;
+  needsNegotiation: boolean;
   ignoreOffer: boolean;
   isSettingRemoteAnswerPending: boolean;
+  signalQueue: Promise<void>;
+  pendingCandidates: RTCIceCandidateInit[];
   cameraAudioSender: RTCRtpSender | null;
   cameraVideoSender: RTCRtpSender | null;
   screenVideoSender: RTCRtpSender | null;
   screenAudioSender: RTCRtpSender | null;
+  remoteCameraStreamId: string | null;
   remoteStreamKinds: Map<string, StreamKind>;
+  remoteTrackKinds: Map<string, StreamKind>;
   remoteStreams: Map<StreamKind, MediaStream>;
   prevSample?: PreviousBytesSample;
 }
@@ -77,6 +87,13 @@ export class P2PMeshTransport implements MediaTransportAdapter {
     }, 1000);
   }
 
+  /**
+   * Allows replaying buffered early signals that arrived while ICE config was loading.
+   */
+  handleSignal(signal: IncomingSignal): void {
+    this.handleIncomingSignal(signal);
+  }
+
   syncPeers(remoteSocketIds: string[]): void {
     const desired = new Set(remoteSocketIds.filter((id) => id !== this.mySocketId));
 
@@ -93,12 +110,28 @@ export class P2PMeshTransport implements MediaTransportAdapter {
     }
   }
 
+  reconnectAllPeers(): void {
+    const activeIds = [...this.peers.keys()];
+    for (const id of activeIds) {
+      this.removePeer(id);
+    }
+    for (const id of activeIds) {
+      this.createPeerSlot(id);
+    }
+    void this.collectTelemetry();
+  }
+
   removePeer(remoteSocketId: string): void {
     const slot = this.peers.get(remoteSocketId);
     if (!slot) return;
 
     this.peers.delete(remoteSocketId);
     try {
+      slot.pc.onnegotiationneeded = null;
+      slot.pc.onicecandidate = null;
+      slot.pc.onconnectionstatechange = null;
+      slot.pc.oniceconnectionstatechange = null;
+      slot.pc.ontrack = null;
       slot.pc.close();
     } catch {
       // Ignore already closed connections
@@ -214,11 +247,13 @@ export class P2PMeshTransport implements MediaTransportAdapter {
     for (const slot of this.peers.values()) {
       if (slot.screenVideoSender) {
         await applyScreenEncodingParameters(slot.screenVideoSender, preset);
-        const transceiver = slot.pc
-          .getTransceivers()
-          .find((t) => t.sender === slot.screenVideoSender);
-        if (transceiver) {
-          applyTransceiverCodecPreference(transceiver, codec);
+        if (codec !== 'auto') {
+          const transceiver = slot.pc
+            .getTransceivers()
+            .find((t) => t.sender === slot.screenVideoSender);
+          if (transceiver) {
+            applyTransceiverCodecPreference(transceiver, codec);
+          }
         }
       }
     }
@@ -248,6 +283,7 @@ export class P2PMeshTransport implements MediaTransportAdapter {
         }
         slot.screenAudioSender = null;
       }
+      this.scheduleNegotiation(slot);
     }
 
     for (const track of oldStream.getTracks()) {
@@ -272,11 +308,50 @@ export class P2PMeshTransport implements MediaTransportAdapter {
     }
   }
 
+  private getLocalStreamMapping(): {
+    streamMap: { camera: string; screen?: string };
+    trackKinds: Record<string, StreamKind>;
+  } {
+    const trackKinds: Record<string, StreamKind> = {};
+    if (this.localAudioTrack) trackKinds[this.localAudioTrack.id] = 'camera';
+    if (this.localCameraTrack) trackKinds[this.localCameraTrack.id] = 'camera';
+
+    const streamMap: { camera: string; screen?: string } = {
+      camera: this.cameraStream.id,
+    };
+    if (this.localScreenStream) {
+      streamMap.screen = this.localScreenStream.id;
+      for (const t of this.localScreenStream.getTracks()) {
+        trackKinds[t.id] = 'screen';
+      }
+    }
+    return { streamMap, trackKinds };
+  }
+
+  private applyIncomingStreamMapping(slot: PeerSlot, signal: IncomingSignal): void {
+    if (signal.trackMeta) {
+      slot.remoteStreamKinds.set(signal.trackMeta.streamId, signal.trackMeta.kind);
+    }
+    if (signal.streamMap?.camera) {
+      slot.remoteCameraStreamId = signal.streamMap.camera;
+      slot.remoteStreamKinds.set(signal.streamMap.camera, 'camera');
+    }
+    if (signal.streamMap?.screen) {
+      slot.remoteStreamKinds.set(signal.streamMap.screen, 'screen');
+    }
+    if (signal.trackKinds) {
+      for (const [trackId, kind] of Object.entries(signal.trackKinds)) {
+        slot.remoteTrackKinds.set(trackId, kind);
+      }
+    }
+  }
+
   private createPeerSlot(remoteSocketId: string): PeerSlot {
     const pc = new RTCPeerConnection({
       iceServers: this.iceServers,
-      bundlePolicy: 'max-bundle',
+      bundlePolicy: 'balanced',
       rtcpMuxPolicy: 'require',
+      iceCandidatePoolSize: 4,
     });
 
     const slot: PeerSlot = {
@@ -284,13 +359,18 @@ export class P2PMeshTransport implements MediaTransportAdapter {
       pc,
       polite: this.mySocketId < remoteSocketId,
       makingOffer: false,
+      needsNegotiation: false,
       ignoreOffer: false,
       isSettingRemoteAnswerPending: false,
+      signalQueue: Promise.resolve(),
+      pendingCandidates: [],
       cameraAudioSender: null,
       cameraVideoSender: null,
       screenVideoSender: null,
       screenAudioSender: null,
+      remoteCameraStreamId: null,
       remoteStreamKinds: new Map(),
+      remoteTrackKinds: new Map(),
       remoteStreams: new Map(),
     };
 
@@ -302,41 +382,53 @@ export class P2PMeshTransport implements MediaTransportAdapter {
       });
     };
 
-    pc.onnegotiationneeded = async () => {
-      try {
-        slot.makingOffer = true;
-        this.announceLocalStreamMeta(remoteSocketId);
-        const offer = await pc.createOffer();
-        const enhancedSdp = offer.sdp ? enhanceOpusStereoSdp(offer.sdp) : offer.sdp;
-        await pc.setLocalDescription({ type: offer.type, sdp: enhancedSdp });
-        this.socket.emit('rtc:signal', {
-          targetSocketId: remoteSocketId,
-          description: pc.localDescription?.toJSON(),
-        });
-      } catch (err) {
-        console.warn('[LazyNuki] Negotiation error with', remoteSocketId, err);
-      } finally {
-        slot.makingOffer = false;
+    pc.onnegotiationneeded = () => {
+      this.scheduleNegotiation(slot);
+    };
+
+    pc.onconnectionstatechange = () => {
+      void this.collectTelemetry();
+      if (pc.connectionState === 'failed' && typeof pc.restartIce === 'function') {
+        pc.restartIce();
+        this.scheduleNegotiation(slot);
       }
     };
 
     pc.oniceconnectionstatechange = () => {
+      void this.collectTelemetry();
       if (pc.iceConnectionState === 'failed' && typeof pc.restartIce === 'function') {
         pc.restartIce();
+        this.scheduleNegotiation(slot);
       }
     };
 
     pc.ontrack = (event) => {
       const incomingStream = event.streams[0];
-      const streamId = incomingStream?.id ?? `fallback-${event.track.id}`;
-      let kind: StreamKind = slot.remoteStreamKinds.get(streamId) ?? 'camera';
+      const streamId = incomingStream?.id ?? '';
+      let kind: StreamKind | undefined =
+        slot.remoteTrackKinds.get(event.track.id) ??
+        (streamId ? slot.remoteStreamKinds.get(streamId) : undefined);
 
-      // Fallback heuristic if track arrives slightly before trackMeta
-      if (!slot.remoteStreamKinds.has(streamId) && event.track.kind === 'video') {
-        const existingCam = slot.remoteStreams.get('camera');
-        if (existingCam && existingCam.getVideoTracks().some((t) => t.readyState === 'live' && t.id !== event.track.id)) {
+      // Fallback heuristic if neither trackKinds nor streamMap matched
+      if (!kind) {
+        if (slot.remoteCameraStreamId && streamId && streamId !== slot.remoteCameraStreamId) {
           kind = 'screen';
+        } else if (event.track.kind === 'video') {
+          const existingCam = slot.remoteStreams.get('camera');
+          if (
+            existingCam &&
+            existingCam.getVideoTracks().some((t) => t.readyState === 'live' && t.id !== event.track.id)
+          ) {
+            kind = 'screen';
+          } else {
+            kind = 'camera';
+          }
+        } else {
+          kind = 'camera';
         }
+      }
+      if (kind === 'camera' && streamId && !slot.remoteCameraStreamId) {
+        slot.remoteCameraStreamId = streamId;
       }
 
       let targetStream = slot.remoteStreams.get(kind);
@@ -358,7 +450,7 @@ export class P2PMeshTransport implements MediaTransportAdapter {
       // Emit a fresh MediaStream clone reference so React video elements update reliably
       this.callbacks.onRemoteStream(remoteSocketId, kind, new MediaStream(targetStream.getTracks()));
 
-      event.track.onended = () => {
+      const handleTrackGone = () => {
         const current = slot.remoteStreams.get(kind);
         if (!current) return;
         current.removeTrack(event.track);
@@ -370,12 +462,13 @@ export class P2PMeshTransport implements MediaTransportAdapter {
         }
       };
 
+      event.track.onended = handleTrackGone;
+
       event.track.onmute = () => {
         if (kind === 'screen' && event.track.kind === 'video') {
           window.setTimeout(() => {
             if (event.track.readyState === 'ended') {
-              slot.remoteStreams.delete('screen');
-              this.callbacks.onRemoteStreamRemoved(remoteSocketId, 'screen');
+              handleTrackGone();
             }
           }, 400);
         }
@@ -384,26 +477,71 @@ export class P2PMeshTransport implements MediaTransportAdapter {
 
     this.peers.set(remoteSocketId, slot);
 
-    void this.attachCameraTracksToSlot(slot).then(() => this.attachScreenTracksToSlot(slot));
+    void this.attachInitialTracks(slot);
     return slot;
   }
 
-  private announceLocalStreamMeta(targetSocketId: string): void {
-    this.socket.emit('rtc:signal', {
-      targetSocketId,
-      trackMeta: { streamId: this.cameraStream.id, kind: 'camera' },
-    });
-    if (this.localScreenStream) {
-      this.socket.emit('rtc:signal', {
-        targetSocketId,
-        trackMeta: { streamId: this.localScreenStream.id, kind: 'screen' },
+  private async attachInitialTracks(slot: PeerSlot): Promise<void> {
+    await this.attachCameraTracksToSlot(slot, false);
+    await this.attachScreenTracksToSlot(slot, false);
+    this.scheduleNegotiation(slot);
+  }
+
+  private scheduleNegotiation(slot: PeerSlot): void {
+    slot.needsNegotiation = true;
+    slot.signalQueue = slot.signalQueue
+      .then(() => this.flushNegotiation(slot))
+      .catch((err) => {
+        console.warn('[LazyNuki] Scheduled negotiation error with', slot.socketId, err);
       });
+  }
+
+  private async flushNegotiation(slot: PeerSlot): Promise<void> {
+    if (!this.peers.has(slot.socketId)) return;
+    if (!slot.needsNegotiation || slot.makingOffer || slot.pc.signalingState !== 'stable') {
+      return;
+    }
+    // Never emit an empty offer when neither side has any transceivers yet
+    if (slot.pc.getTransceivers().length === 0) {
+      slot.needsNegotiation = false;
+      return;
+    }
+
+    slot.needsNegotiation = false;
+    slot.makingOffer = true;
+    try {
+      const offer = await slot.pc.createOffer();
+      // Guard if state changed while creating offer
+      if (slot.pc.signalingState !== 'stable') {
+        slot.needsNegotiation = true;
+        return;
+      }
+      const enhancedSdp = offer.sdp ? enhanceOpusStereoSdp(offer.sdp) : offer.sdp;
+      try {
+        await slot.pc.setLocalDescription({ type: offer.type, sdp: enhancedSdp });
+      } catch {
+        // Fallback to unmodified SDP for picky WebKit/browser versions
+        await slot.pc.setLocalDescription(offer);
+      }
+
+      const { streamMap, trackKinds } = this.getLocalStreamMapping();
+      this.socket.emit('rtc:signal', {
+        targetSocketId: slot.socketId,
+        description: slot.pc.localDescription?.toJSON(),
+        streamMap,
+        trackKinds,
+      });
+    } catch (err) {
+      console.warn('[LazyNuki] Negotiation error with', slot.socketId, err);
+    } finally {
+      slot.makingOffer = false;
+      if (slot.needsNegotiation && slot.pc.signalingState === 'stable') {
+        this.scheduleNegotiation(slot);
+      }
     }
   }
 
-  private async attachCameraTracksToSlot(slot: PeerSlot): Promise<void> {
-    this.announceLocalStreamMeta(slot.socketId);
-
+  private async attachCameraTracksToSlot(slot: PeerSlot, triggerNegotiation = true): Promise<void> {
     if (this.localAudioTrack) {
       if (slot.cameraAudioSender) {
         await slot.cameraAudioSender.replaceTrack(this.localAudioTrack);
@@ -428,31 +566,27 @@ export class P2PMeshTransport implements MediaTransportAdapter {
       }
       slot.cameraVideoSender = null;
     }
+
+    if (triggerNegotiation) {
+      this.scheduleNegotiation(slot);
+    }
   }
 
-  private async attachScreenTracksToSlot(slot: PeerSlot): Promise<void> {
+  private async attachScreenTracksToSlot(slot: PeerSlot, triggerNegotiation = true): Promise<void> {
     if (!this.localScreenStream) return;
-    this.announceLocalStreamMeta(slot.socketId);
 
     const videoTrack = this.localScreenStream.getVideoTracks()[0];
+    const audioTrack = this.localScreenStream.getAudioTracks()[0];
+
+    // Add both screen tracks synchronously before awaiting encoding params so a single clean offer carries both
     if (videoTrack) {
       if (slot.screenVideoSender) {
         await slot.screenVideoSender.replaceTrack(videoTrack);
       } else {
         slot.screenVideoSender = slot.pc.addTrack(videoTrack, this.localScreenStream);
       }
-      if (this.activeScreenPreset) {
-        await applyScreenEncodingParameters(slot.screenVideoSender, this.activeScreenPreset);
-      }
-      const transceiver = slot.pc
-        .getTransceivers()
-        .find((t) => t.sender === slot.screenVideoSender);
-      if (transceiver) {
-        applyTransceiverCodecPreference(transceiver, this.activePreferredCodec);
-      }
     }
 
-    const audioTrack = this.localScreenStream.getAudioTracks()[0];
     if (audioTrack) {
       if (slot.screenAudioSender) {
         await slot.screenAudioSender.replaceTrack(audioTrack);
@@ -460,19 +594,44 @@ export class P2PMeshTransport implements MediaTransportAdapter {
         slot.screenAudioSender = slot.pc.addTrack(audioTrack, this.localScreenStream);
       }
     }
+
+    if (slot.screenVideoSender && this.activeScreenPreset) {
+      await applyScreenEncodingParameters(slot.screenVideoSender, this.activeScreenPreset);
+      if (this.activePreferredCodec !== 'auto') {
+        const transceiver = slot.pc
+          .getTransceivers()
+          .find((t) => t.sender === slot.screenVideoSender);
+        if (transceiver) {
+          applyTransceiverCodecPreference(transceiver, this.activePreferredCodec);
+        }
+      }
+    }
+
+    if (triggerNegotiation) {
+      this.scheduleNegotiation(slot);
+    }
   }
 
-  private readonly handleIncomingSignal = async (signal: IncomingSignal): Promise<void> => {
-    const { fromSocketId, description, candidate, trackMeta } = signal;
+  private readonly handleIncomingSignal = (signal: IncomingSignal): void => {
+    const { fromSocketId } = signal;
     let slot = this.peers.get(fromSocketId);
     if (!slot) {
       slot = this.createPeerSlot(fromSocketId);
     }
 
-    if (trackMeta) {
-      slot.remoteStreamKinds.set(trackMeta.streamId, trackMeta.kind);
-    }
+    const activeSlot = slot;
+    activeSlot.signalQueue = activeSlot.signalQueue
+      .then(() => this.processSignalForSlot(activeSlot, signal))
+      .catch((err) => {
+        console.warn('[LazyNuki] Signal queue error from', fromSocketId, err);
+      });
+  };
 
+  private async processSignalForSlot(slot: PeerSlot, signal: IncomingSignal): Promise<void> {
+    if (!this.peers.has(slot.socketId)) return;
+    this.applyIncomingStreamMapping(slot, signal);
+
+    const { description, candidate } = signal;
     const { pc } = slot;
 
     try {
@@ -483,23 +642,72 @@ export class P2PMeshTransport implements MediaTransportAdapter {
         const offerCollision = description.type === 'offer' && !readyForOffer;
 
         slot.ignoreOffer = !slot.polite && offerCollision;
-        if (slot.ignoreOffer) return;
+        if (slot.ignoreOffer) {
+          return;
+        }
 
         slot.isSettingRemoteAnswerPending = description.type === 'answer';
         await pc.setRemoteDescription(description);
         slot.isSettingRemoteAnswerPending = false;
 
+        // Flush any ICE candidates that arrived before remoteDescription was applied
+        while (slot.pendingCandidates.length > 0) {
+          const queued = slot.pendingCandidates.shift();
+          if (queued) {
+            try {
+              await pc.addIceCandidate(queued);
+            } catch {
+              // Ignore stale queued candidates
+            }
+          }
+        }
+
         if (description.type === 'offer') {
-          this.announceLocalStreamMeta(fromSocketId);
           const answer = await pc.createAnswer();
           const enhancedSdp = answer.sdp ? enhanceOpusStereoSdp(answer.sdp) : answer.sdp;
-          await pc.setLocalDescription({ type: answer.type, sdp: enhancedSdp });
+          try {
+            await pc.setLocalDescription({ type: answer.type, sdp: enhancedSdp });
+          } catch {
+            await pc.setLocalDescription(answer);
+          }
+
+          // Clean up any screen stream whose transceivers became inactive on remote removeTrack()
+          const currentScreen = slot.remoteStreams.get('screen');
+          if (currentScreen) {
+            const screenTracks = currentScreen.getTracks();
+            const anyReceiving = screenTracks.some((track) => {
+              const transceiver = pc.getTransceivers().find((t) => t.receiver.track === track);
+              return (
+                transceiver &&
+                (transceiver.currentDirection === 'recvonly' ||
+                  transceiver.currentDirection === 'sendrecv')
+              );
+            });
+            if (!anyReceiving) {
+              slot.remoteStreams.delete('screen');
+              this.callbacks.onRemoteStreamRemoved(slot.socketId, 'screen');
+            }
+          }
+
+          const { streamMap, trackKinds } = this.getLocalStreamMapping();
           this.socket.emit('rtc:signal', {
-            targetSocketId: fromSocketId,
+            targetSocketId: slot.socketId,
             description: pc.localDescription?.toJSON(),
+            streamMap,
+            trackKinds,
           });
         }
+
+        if (slot.needsNegotiation && pc.signalingState === 'stable') {
+          this.scheduleNegotiation(slot);
+        }
       } else if (candidate) {
+        if (!pc.remoteDescription) {
+          if (slot.pendingCandidates.length < 128) {
+            slot.pendingCandidates.push(candidate);
+          }
+          return;
+        }
         try {
           await pc.addIceCandidate(candidate);
         } catch (err) {
@@ -507,9 +715,10 @@ export class P2PMeshTransport implements MediaTransportAdapter {
         }
       }
     } catch (err) {
-      console.warn('[LazyNuki] Signal handling error from', fromSocketId, err);
+      slot.isSettingRemoteAnswerPending = false;
+      console.warn('[LazyNuki] Signal handling error from', slot.socketId, err);
     }
-  };
+  }
 
   private async collectTelemetry(): Promise<void> {
     if (this.peers.size === 0) {

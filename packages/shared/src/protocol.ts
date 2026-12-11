@@ -159,7 +159,15 @@ export const UpdateProfilePayloadSchema = z.object({
   profile: UserProfileSchema,
 });
 
-export const UpdateMediaStatePayloadSchema = MediaStateSchema.partial();
+// IMPORTANT: Do NOT use MediaStateSchema.partial() because Zod .default(false) fills omitted fields with false!
+export const UpdateMediaStatePayloadSchema = z.object({
+  micMuted: z.boolean().optional(),
+  deafened: z.boolean().optional(),
+  camEnabled: z.boolean().optional(),
+  screenSharing: z.boolean().optional(),
+  screenQualityLabel: z.string().max(24).nullable().optional(),
+  speaking: z.boolean().optional(),
+});
 
 export const SendChatPayloadSchema = z
   .object({
@@ -205,6 +213,16 @@ export const RtcSignalPayloadSchema = z.object({
       streamId: z.string().min(1).max(128),
       kind: z.enum(['camera', 'screen']),
     })
+    .optional(),
+  streamMap: z
+    .object({
+      camera: z.string().min(1).max(128).optional(),
+      screen: z.string().min(1).max(128).optional(),
+    })
+    .optional(),
+  trackKinds: z
+    .record(z.string().min(1).max(128), z.enum(['camera', 'screen']))
+    .refine((map) => Object.keys(map).length <= 16, 'Too many track kinds')
     .optional(),
 });
 

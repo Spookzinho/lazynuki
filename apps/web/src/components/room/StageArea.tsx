@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type FC } from 'react';
 import {
   Activity,
+  AlertTriangle,
   Copy,
   Expand,
   HeadphoneOff,
@@ -13,6 +14,7 @@ import {
   PanelLeft,
   PictureInPicture2,
   RectangleHorizontal,
+  RefreshCw,
   Scan,
   Settings2,
   SlidersHorizontal,
@@ -52,9 +54,11 @@ export const StageArea: FC<StageAreaProps> = ({
   const {
     room,
     socketId,
+    hasTurn,
     localCameraStream,
     localScreenStream,
     remoteStreams,
+    telemetry,
     volumes,
     mutedAudioKeys,
     chatOpen,
@@ -63,6 +67,7 @@ export const StageArea: FC<StageAreaProps> = ({
     screenMinimized,
     statsOpen,
     mixerOpen,
+    audioBlocked,
     focusedScreenSocketId,
     setChatOpen,
     setTheaterMode,
@@ -81,6 +86,7 @@ export const StageArea: FC<StageAreaProps> = ({
   const [zoomIndex, setZoomIndex] = useState(0);
   const [hudVisible, setHudVisible] = useState(true);
   const [openCardAudioId, setOpenCardAudioId] = useState<string | null>(null);
+  const [peerConnSlow, setPeerConnSlow] = useState(false);
   const hudHideTimerRef = useRef<number | null>(null);
 
   const me = room?.participants.find((p) => p.socketId === socketId);
@@ -90,6 +96,30 @@ export const StageArea: FC<StageAreaProps> = ({
     if (!me?.channelId) return room.participants;
     return room.participants.filter((p) => p.channelId === me.channelId);
   }, [room, me?.channelId]);
+
+  const remoteVoicePeers = useMemo(
+    () => (me?.channelId ? channelParticipants.filter((p) => p.socketId !== socketId) : []),
+    [me?.channelId, channelParticipants, socketId],
+  );
+
+  const hasFailedPeer = remoteVoicePeers.some((p) => {
+    const state = telemetry[p.socketId]?.connectionState;
+    return state === 'failed' || state === 'disconnected';
+  });
+  const allRemotePeersConnected =
+    remoteVoicePeers.length === 0 ||
+    remoteVoicePeers.every((p) => telemetry[p.socketId]?.connectionState === 'connected');
+
+  useEffect(() => {
+    if (allRemotePeersConnected) {
+      setPeerConnSlow(false);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setPeerConnSlow(true);
+    }, 6500);
+    return () => window.clearTimeout(timer);
+  }, [allRemotePeersConnected, remoteVoicePeers.length]);
 
   const activeScreens = useMemo<ActiveScreenItem[]>(() => {
     const items: ActiveScreenItem[] = [];
@@ -338,6 +368,47 @@ export const StageArea: FC<StageAreaProps> = ({
             </button>
           </div>
         </header>
+      )}
+
+      {/* 1-Tap Audio Autoplay Unlock Strip (tablets / strict browser policies) */}
+      {audioBlocked && (
+        <div className="relative z-20 flex flex-wrap items-center justify-between gap-2 border-b-2 border-[#6D59AA] bg-[#2D2152] px-4 py-2 text-xs">
+          <div className="flex items-center gap-2 text-[#F7F3FF]">
+            <Volume2 className="h-4 w-4 shrink-0 text-[#FDE68A]" />
+            <span className="font-semibold">
+              O navegador pausou o som automático. Toque para liberar a voz e o áudio da tela:
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => void roomSession.unlockAudio()}
+            className="pixel-btn-primary min-h-[36px] px-3 py-1 text-xs font-bold"
+          >
+            Ativar som agora
+          </button>
+        </div>
+      )}
+
+      {/* WebRTC Peer Connection Diagnostic Strip (only when connecting/blocked across networks) */}
+      {!allRemotePeersConnected && (hasFailedPeer || peerConnSlow) && (
+        <div className="relative z-20 flex flex-wrap items-center justify-between gap-2 border-b-2 border-[#7C3F58] bg-[#2B172A] px-4 py-2 text-xs">
+          <div className="flex items-center gap-2 text-[#FFE4E6]">
+            <AlertTriangle className="h-4 w-4 shrink-0 text-[#FDE68A]" />
+            <span>
+              {hasTurn
+                ? 'Conexão WebRTC instável entre vocês — tente reconectar.'
+                : 'A rede/operadora bloqueou a conexão P2P direta (sem TURN ativo). Configure TURN gratuito no servidor ou tente reconectar.'}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => roomSession.reconnectWebRtc()}
+            className="pixel-btn inline-flex min-h-[36px] items-center gap-1.5 border-[#FCA5A5] bg-[#3D1F35] px-3 py-1 text-xs font-bold text-[#FFE4E6] hover:bg-[#522847]"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+            Reconectar WebRTC
+          </button>
+        </div>
       )}
 
       {/* Minimized Live Stream Banner (works for both Streamer avoiding mirror effect & Viewers!) */}

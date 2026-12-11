@@ -304,7 +304,14 @@ export class RoomManager {
 
   updateMediaState(
     socketId: string,
-    patch: Partial<MediaState>,
+    patch: {
+      micMuted?: boolean;
+      deafened?: boolean;
+      camEnabled?: boolean;
+      screenSharing?: boolean;
+      screenQualityLabel?: string | null;
+      speaking?: boolean;
+    },
   ): { roomCode: string; media: MediaState } | null {
     const code = this.socketToRoom.get(socketId);
     if (!code) return null;
@@ -313,7 +320,16 @@ export class RoomManager {
     const participant = room.participants.get(socketId);
     if (!participant) return null;
 
-    participant.media = { ...participant.media, ...patch };
+    const { screenQualityLabel, ...rest } = patch;
+    participant.media = {
+      ...participant.media,
+      ...rest,
+      ...(screenQualityLabel === null
+        ? { screenQualityLabel: undefined }
+        : screenQualityLabel !== undefined
+          ? { screenQualityLabel }
+          : {}),
+    };
     return { roomCode: code, media: { ...participant.media } };
   }
 
