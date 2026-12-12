@@ -4,7 +4,7 @@ import {
   type PreferredCodec,
   type ScreenQualityId,
 } from '@lazynuki/shared';
-import { MonitorUp, Volume2, X } from 'lucide-react';
+import { MonitorUp, ShieldCheck, Volume2, X } from 'lucide-react';
 import { roomSession } from '../../services/roomSession';
 import { useProfileStore } from '../../store/profileStore';
 import { PixelMascot } from '../pixel/PixelMascot';
@@ -29,7 +29,16 @@ export const ScreenShareModal: FC<ScreenShareModalProps> = ({ isAlreadySharing, 
   );
   const [codec, setCodec] = useState<PreferredCodec>(prefs.preferredCodec);
   const [includeAudio, setIncludeAudio] = useState<boolean>(prefs.includeSystemAudio);
+  const [restrictOwnAudio, setRestrictOwnAudio] = useState<boolean>(prefs.restrictOwnAudio);
   const [busy, setBusy] = useState(false);
+
+  const supportsRestrictOwnAudio = Boolean(
+    (
+      navigator.mediaDevices?.getSupportedConstraints?.() as
+        | (MediaTrackSupportedConstraints & { restrictOwnAudio?: boolean })
+        | undefined
+    )?.restrictOwnAudio,
+  );
 
   const handleConfirm = async () => {
     setBusy(true);
@@ -38,7 +47,12 @@ export const ScreenShareModal: FC<ScreenShareModalProps> = ({ isAlreadySharing, 
         await roomSession.updateScreenQuality(selectedPreset, codec);
         onClose();
       } else {
-        const started = await roomSession.startScreenShare(selectedPreset, codec, includeAudio);
+        const started = await roomSession.startScreenShare(
+          selectedPreset,
+          codec,
+          includeAudio,
+          restrictOwnAudio,
+        );
         if (started) onClose();
       }
     } finally {
@@ -121,25 +135,70 @@ export const ScreenShareModal: FC<ScreenShareModalProps> = ({ isAlreadySharing, 
           </div>
 
           {!isAlreadySharing && (
-            <label className="flex min-h-[44px] cursor-pointer items-center justify-between gap-3 border-t-2 border-[#2D234D] pt-3">
-              <div className="flex items-center gap-2.5">
-                <Volume2 className="h-4 w-4 shrink-0 text-[#C8B6FF]" />
-                <div>
-                  <span className="block text-xs font-semibold text-[#F7F3FF]">
-                    Compartilhar áudio do sistema / aba (estéreo)
-                  </span>
-                  <span className="block text-[11px] text-[#A694CF]">
-                    Marque &quot;Compartilhar áudio&quot; na janela do navegador.
-                  </span>
+            <>
+              <label className="flex min-h-[44px] cursor-pointer items-center justify-between gap-3 border-t-2 border-[#2D234D] pt-3">
+                <div className="flex items-center gap-2.5">
+                  <Volume2 className="h-4 w-4 shrink-0 text-[#C8B6FF]" />
+                  <div>
+                    <span className="block text-xs font-semibold text-[#F7F3FF]">
+                      Compartilhar áudio do sistema / aba (estéreo)
+                    </span>
+                    <span className="block text-[11px] text-[#A694CF]">
+                      Marque &quot;Compartilhar áudio&quot; na janela do navegador.
+                    </span>
+                  </div>
                 </div>
-              </div>
-              <input
-                type="checkbox"
-                checked={includeAudio}
-                onChange={(e) => setIncludeAudio(e.target.checked)}
-                className="h-5 w-5 accent-[#C8B6FF]"
-              />
-            </label>
+                <input
+                  type="checkbox"
+                  checked={includeAudio}
+                  onChange={(e) => setIncludeAudio(e.target.checked)}
+                  className="h-5 w-5 accent-[#C8B6FF]"
+                />
+              </label>
+
+              {includeAudio && (
+                <div className="space-y-2 border-t-2 border-[#2D234D] pt-3">
+                  <label className="flex cursor-pointer items-center justify-between gap-3">
+                    <div className="flex items-start gap-2.5">
+                      <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-[#86EFAC]" />
+                      <div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-xs font-semibold text-[#F7F3FF]">
+                            Filtrar voz da call no áudio da tela (anti-retorno)
+                          </span>
+                          <span
+                            className={`rounded-[3px] px-1.5 py-0.5 font-mono text-[10px] ${
+                              supportsRestrictOwnAudio
+                                ? 'bg-[#1D3B2C] text-[#86EFAC]'
+                                : 'bg-[#3D2E1E] text-[#FDE68A]'
+                            }`}
+                          >
+                            {supportsRestrictOwnAudio ? 'Chrome/Edge nativo' : 'Sem suporte aqui'}
+                          </span>
+                        </div>
+                        <span className="mt-0.5 block text-[11px] leading-snug text-[#A694CF]">
+                          {supportsRestrictOwnAudio
+                            ? 'Evita que a outra pessoa se escute ao transmitir Ecrã Inteiro (como no Google Meet).'
+                            : 'Seu navegador atual não suporta restrictOwnAudio — prefira transmitir uma Aba ou atualize o Chrome/Edge (141+).'}
+                        </span>
+                      </div>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={restrictOwnAudio}
+                      onChange={(e) => setRestrictOwnAudio(e.target.checked)}
+                      className="h-5 w-5 shrink-0 accent-[#C8B6FF]"
+                    />
+                  </label>
+                  <p className="rounded-[4px] border border-[#322754] bg-[#100C1C] px-2.5 py-2 text-[11px] leading-snug text-[#B8A8DF]">
+                    <strong className="text-[#FDE68A]">Dica para jogos:</strong> se o jogo não
+                    aparecer na aba &quot;Janela&quot;, mude o jogo para{' '}
+                    <strong className="text-[#F7F3FF]">Janela sem Bordas</strong> ou transmita em{' '}
+                    <strong className="text-[#F7F3FF]">Tela Inteira</strong> com o filtro acima ativo.
+                  </p>
+                </div>
+              )}
+            </>
           )}
         </div>
 

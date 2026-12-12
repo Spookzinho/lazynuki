@@ -2,15 +2,20 @@ import { useEffect, useMemo, useRef, useState, type FC } from 'react';
 import {
   Activity,
   AlertTriangle,
+  ArrowLeftRight,
+  Columns2,
   Copy,
   Expand,
+  EyeOff,
   HeadphoneOff,
+  Layers,
   Maximize2,
   Menu,
   MessageSquare,
   MicOff,
   Minimize2,
   MonitorOff,
+  PanelBottom,
   PanelLeft,
   PictureInPicture2,
   RectangleHorizontal,
@@ -19,16 +24,24 @@ import {
   Settings2,
   SlidersHorizontal,
   Users,
+  Video,
   Volume2,
   VolumeX,
   ZoomIn,
 } from 'lucide-react';
 import { roomSession } from '../../services/roomSession';
+import {
+  useProfileStore,
+  type FloatingTileRect,
+  type StageLayoutMode,
+  type StripSize,
+} from '../../store/profileStore';
 import { useRoomStore } from '../../store/roomStore';
 import { PixelAvatar } from '../pixel/PixelAvatars';
 import { PixelCampfire } from '../pixel/PixelCampfire';
 import { PixelMascot } from '../pixel/PixelMascot';
 import { CallMixerPopover } from './CallMixerPopover';
+import { FloatingTile } from './FloatingTile';
 import { StatsOverlay } from './StatsOverlay';
 import { VideoStream } from './VideoTile';
 
@@ -46,6 +59,17 @@ interface StageAreaProps {
 }
 
 const ZOOM_STEPS = [1, 1.25, 1.5] as const;
+const STRIP_SIZE_CLASSES: Record<StripSize, string> = {
+  sm: 'h-24 w-40',
+  md: 'h-36 w-64',
+  lg: 'h-52 w-88',
+};
+const LAYOUT_OPTIONS: Array<{ id: StageLayoutMode; label: string; shortLabel: string; icon: typeof Layers }> = [
+  { id: 'floating', label: 'Flutuante', shortLabel: 'Flut.', icon: Layers },
+  { id: 'split', label: 'Lado a Lado', shortLabel: 'Lado', icon: Columns2 },
+  { id: 'strip', label: 'Embaixo', shortLabel: 'Baixo', icon: PanelBottom },
+  { id: 'hidden', label: 'Oculto', shortLabel: 'Oculto', icon: EyeOff },
+];
 
 export const StageArea: FC<StageAreaProps> = ({
   onOpenMobileSidebar,
@@ -80,6 +104,9 @@ export const StageArea: FC<StageAreaProps> = ({
 
   const screenVideoElRef = useRef<HTMLVideoElement | null>(null);
   const stageContainerRef = useRef<HTMLDivElement | null>(null);
+  const stageCanvasRef = useRef<HTMLDivElement | null>(null);
+
+  const { prefs, updatePrefs } = useProfileStore();
 
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [videoFit, setVideoFit] = useState<'contain' | 'cover'>('contain');
@@ -87,6 +114,8 @@ export const StageArea: FC<StageAreaProps> = ({
   const [hudVisible, setHudVisible] = useState(true);
   const [openCardAudioId, setOpenCardAudioId] = useState<string | null>(null);
   const [peerConnSlow, setPeerConnSlow] = useState(false);
+  const [swappedPeerId, setSwappedPeerId] = useState<string | null>(null);
+  const [extraFloatingRects, setExtraFloatingRects] = useState<Record<string, FloatingTileRect>>({});
   const hudHideTimerRef = useRef<number | null>(null);
 
   const me = room?.participants.find((p) => p.socketId === socketId);
@@ -158,12 +187,19 @@ export const StageArea: FC<StageAreaProps> = ({
     if (activeScreens.length === 0) {
       if (theaterMode) setTheaterMode(false);
       if (screenMinimized) setScreenMinimized(false);
+      setSwappedPeerId(null);
       setZoomIndex(0);
       if (document.fullscreenElement) {
         void document.exitFullscreen().catch(() => {});
       }
     }
   }, [activeScreens.length, theaterMode, screenMinimized, setTheaterMode, setScreenMinimized]);
+
+  useEffect(() => {
+    if (swappedPeerId && !channelParticipants.some((p) => p.socketId === swappedPeerId)) {
+      setSwappedPeerId(null);
+    }
+  }, [swappedPeerId, channelParticipants]);
 
   useEffect(() => {
     const onFsChange = () => {
@@ -228,6 +264,28 @@ export const StageArea: FC<StageAreaProps> = ({
     }
   };
 
+  const handleSplitDividerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    const canvasEl = stageCanvasRef.current;
+    if (!canvasEl) return;
+    e.preventDefault();
+    const box = canvasEl.getBoundingClientRect();
+    if (box.width <= 0) return;
+
+    const onMove = (ev: PointerEvent) => {
+      const relX = (ev.clientX - box.left) / box.width;
+      const clamped = Math.max(0.35, Math.min(0.78, relX));
+      updatePrefs({ splitRatio: Math.round(clamped * 100) / 100 });
+    };
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+  };
+
   if (!room) return null;
 
   const focusedScreenAudioKey = focusedScreen ? `${focusedScreen.socketId}:screen` : '';
@@ -238,6 +296,38 @@ export const StageArea: FC<StageAreaProps> = ({
     : 'Fora da voz (só no chat)';
   const callChatUnread = me?.channelId ? (unreadByChannel[me.channelId] ?? 0) : 0;
   const zoomScale = ZOOM_STEPS[zoomIndex] ?? 1;
+
+  // Prepare stage participant tiles sorted so remote cameras come first
+  const allStageTiles = channelParticipants
+    .map((p) => {
+      const isMe = p.socketId === socketId;
+      const camStream = isMe ? localCameraStream : remoteStreams[p.socketId]?.camera;
+      const hasVideo = Boolean(
+        camStream && camStream.getVideoTracks().length > 0 && p.media.camEnabled,
+      );
+      return {
+        participant: p,
+        isMe,
+        camStream,
+        hasVideo,
+        voiceKey: `${p.socketId}:voice`,
+        voiceMuted: Boolean(mutedAudioKeys[`${p.socketId}:voice`]),
+      };
+    })
+    .sort((a, b) => {
+      const scoreA = (a.isMe ? 2 : 0) + (a.hasVideo ? 0 : 1);
+      const scoreB = (b.isMe ? 2 : 0) + (b.hasVideo ? 0 : 1);
+      return scoreA - scoreB;
+    });
+
+  const swappedTile = swappedPeerId
+    ? (allStageTiles.find((t) => t.participant.socketId === swappedPeerId) ?? null)
+    : null;
+  const visibleStageTiles = allStageTiles.filter(
+    (t) =>
+      t.participant.socketId !== swappedTile?.participant.socketId &&
+      (!prefs.onlyVideoParticipants || t.hasVideo),
+  );
 
   return (
     <div
@@ -606,6 +696,90 @@ export const StageArea: FC<StageAreaProps> = ({
                 </>
               )}
 
+              {/* Layout Switcher (Flutuante / Lado a Lado / Embaixo / Oculto) */}
+              <div className="flex items-center rounded-[4px] border-2 border-[#483975] bg-[#141022] p-0.5">
+                {LAYOUT_OPTIONS.map((opt) => {
+                  const Icon = opt.icon;
+                  const active = prefs.stageLayout === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => updatePrefs({ stageLayout: opt.id })}
+                      title={`Disposição: ${opt.label}`}
+                      aria-label={`Layout ${opt.label}`}
+                      className={`inline-flex min-h-[30px] items-center gap-1 rounded-[3px] px-2 text-[11px] font-semibold transition ${
+                        active
+                          ? 'bg-[#C8B6FF] text-[#141022]'
+                          : 'text-[#CDC2E8] hover:text-[#F7F3FF]'
+                      }`}
+                    >
+                      <Icon className="h-3.5 w-3.5" />
+                      <span className="hidden lg:inline">{opt.shortLabel}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Strip Size Quick Toggle (when using Embaixo strip) */}
+              {prefs.stageLayout === 'strip' && !swappedTile && visibleStageTiles.length > 0 && (
+                <div className="flex items-center rounded-[4px] border-2 border-[#483975] bg-[#141022] p-0.5 font-mono text-[10px] font-bold">
+                  {(
+                    [
+                      { id: 'sm', label: 'P' },
+                      { id: 'md', label: 'M' },
+                      { id: 'lg', label: 'G' },
+                    ] as const
+                  ).map((sz) => (
+                    <button
+                      key={sz.id}
+                      type="button"
+                      onClick={() => updatePrefs({ stripSize: sz.id })}
+                      title={`Tamanho da faixa: ${sz.label}`}
+                      className={`min-h-[28px] min-w-[26px] rounded-[3px] px-1.5 ${
+                        prefs.stripSize === sz.id
+                          ? 'bg-[#FDE68A] text-[#141022]'
+                          : 'text-[#CDC2E8] hover:text-[#F7F3FF]'
+                      }`}
+                    >
+                      {sz.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {/* Filter: Only Camera Participants */}
+              <button
+                type="button"
+                onClick={() => updatePrefs({ onlyVideoParticipants: !prefs.onlyVideoParticipants })}
+                title={
+                  prefs.onlyVideoParticipants
+                    ? 'Mostrando só quem está com câmera (clique para ver todos)'
+                    : 'Mostrar só quem está com câmera ligada'
+                }
+                aria-label="Filtrar só câmeras"
+                className={`pixel-btn inline-flex min-h-[38px] items-center gap-1 px-2 text-xs font-semibold ${
+                  prefs.onlyVideoParticipants
+                    ? 'border-[#C8B6FF] bg-[#3E3169] text-[#F7F3FF]'
+                    : 'bg-[#2A2147] text-[#DDD1FF] hover:bg-[#382C5E]'
+                }`}
+              >
+                <Video className="h-3.5 w-3.5" />
+                <span className="hidden 2xl:inline">Só cams</span>
+              </button>
+
+              {swappedTile && (
+                <button
+                  type="button"
+                  onClick={() => setSwappedPeerId(null)}
+                  title="Voltar tela transmitida para o destaque principal"
+                  className="pixel-btn-primary inline-flex min-h-[38px] items-center gap-1 px-2.5 text-xs font-bold"
+                >
+                  <ArrowLeftRight className="h-3.5 w-3.5" />
+                  <span>Voltar tela</span>
+                </button>
+              )}
+
               {/* Fit (Contain / Cover) */}
               <button
                 type="button"
@@ -716,93 +890,358 @@ export const StageArea: FC<StageAreaProps> = ({
             </div>
           </div>
 
-          {/* Primary Screen Video */}
-          <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-[#0B0814] p-2">
+          {/* Flexible Stage Canvas: Swapped Focus, Side-by-Side Split, Floating Overlays, or Resizable Bottom Strip */}
+          <div
+            ref={stageCanvasRef}
+            className={`relative flex min-h-0 flex-1 overflow-hidden bg-[#0B0814] ${
+              prefs.stageLayout === 'split' && !swappedTile && visibleStageTiles.length > 0
+                ? 'flex-col md:flex-row'
+                : 'flex-col'
+            }`}
+          >
+            {/* Primary Focused Surface (Swapped Camera OR Screen Share) */}
             <div
-              style={{
-                transform: zoomScale > 1 ? `scale(${zoomScale})` : undefined,
-              }}
-              className="h-full w-full transition-transform duration-150"
+              style={
+                prefs.stageLayout === 'split' && !swappedTile && visibleStageTiles.length > 0
+                  ? { flexBasis: `${Math.round(prefs.splitRatio * 100)}%` }
+                  : undefined
+              }
+              className={`relative flex min-h-0 min-w-0 items-center justify-center overflow-hidden p-2 ${
+                prefs.stageLayout === 'split' && !swappedTile && visibleStageTiles.length > 0
+                  ? 'h-[58%] shrink-0 md:h-full'
+                  : 'flex-1'
+              }`}
             >
-              <VideoStream
-                stream={focusedScreen.stream}
-                muted={true}
-                fit={videoFit}
-                videoRefExternal={(el) => {
-                  screenVideoElRef.current = el;
-                }}
-                className="h-full w-full rounded-[4px] bg-black"
-              />
-            </div>
-          </div>
-
-          {/* Compact Participant Strip beneath screen share */}
-          {!theaterMode && !isFullscreen && (
-            <div className="flex gap-2.5 overflow-x-auto border-t-2 border-[#352A57] bg-[#18122B] px-4 py-2.5">
-              {channelParticipants.map((p) => {
-                const isMe = p.socketId === socketId;
-                const camStream = isMe ? localCameraStream : remoteStreams[p.socketId]?.camera;
-                const hasVideo = Boolean(
-                  camStream && camStream.getVideoTracks().length > 0 && p.media.camEnabled,
-                );
-                const voiceKey = `${p.socketId}:voice`;
-                const voiceMuted = Boolean(mutedAudioKeys[voiceKey]);
-
-                return (
-                  <div
-                    key={p.socketId}
-                    style={{
-                      borderColor: p.media.speaking ? '#FDE68A' : '#4E3E7E',
-                    }}
-                    className="relative flex h-24 w-40 shrink-0 items-center justify-center overflow-hidden rounded-[4px] border-2 bg-[#231B3E]"
-                  >
-                    {hasVideo && camStream ? (
-                      <VideoStream
-                        stream={camStream}
-                        muted={true}
-                        mirrored={isMe}
-                        fit="cover"
-                        className="h-full w-full"
+              {swappedTile ? (
+                <div
+                  style={{
+                    borderColor: swappedTile.participant.media.speaking ? '#FDE68A' : '#544387',
+                  }}
+                  className="pixel-box relative flex h-full w-full items-center justify-center overflow-hidden bg-[#1D1633]"
+                >
+                  {swappedTile.hasVideo && swappedTile.camStream ? (
+                    <VideoStream
+                      stream={swappedTile.camStream}
+                      muted={true}
+                      mirrored={swappedTile.isMe}
+                      fit={videoFit}
+                      className="h-full w-full bg-black"
+                    />
+                  ) : (
+                    <div className="flex flex-col items-center gap-3 p-6 text-center">
+                      <PixelAvatar
+                        profile={swappedTile.participant.profile}
+                        size={112}
+                        speaking={swappedTile.participant.media.speaking}
                       />
-                    ) : (
-                      <PixelAvatar profile={p.profile} size={48} speaking={p.media.speaking} />
-                    )}
+                      <p className="text-lg font-bold text-[#F7F3FF]">
+                        {swappedTile.participant.profile.nickname}
+                        {swappedTile.isMe && (
+                          <span className="ml-2 text-sm text-[#C8B6FF]">(você)</span>
+                        )}
+                      </p>
+                    </div>
+                  )}
 
-                    {!isMe && (
+                  <div className="absolute bottom-3 left-3 flex items-center gap-2 rounded-[4px] border border-[#493A78] bg-[#141022]/92 px-2.5 py-1 text-xs">
+                    <span className="font-bold text-[#F7F3FF]">
+                      {swappedTile.participant.profile.nickname}
+                    </span>
+                    {!swappedTile.isMe && (
                       <button
                         type="button"
-                        onClick={() => roomSession.toggleAudioKeyMuted(voiceKey)}
-                        title={voiceMuted ? 'Desmutar pessoa' : 'Mutar pessoa localmente'}
-                        aria-label={voiceMuted ? `Desmutar ${p.profile.nickname}` : `Mutar ${p.profile.nickname}`}
-                        className={`absolute right-1.5 top-1.5 flex h-7 w-7 items-center justify-center rounded-[3px] border ${
-                          voiceMuted
-                            ? 'border-[#FB7185] bg-[#3D1F35] text-[#FECDD3]'
-                            : 'border-[#493A78] bg-[#141022]/85 text-[#DDD1FF] hover:bg-[#2B224A]'
-                        }`}
+                        onClick={() => roomSession.toggleAudioKeyMuted(swappedTile.voiceKey)}
+                        className="text-[#DDD1FF] hover:text-[#FDE68A]"
+                        title={swappedTile.voiceMuted ? 'Desmutar' : 'Mutar localmente'}
                       >
-                        {voiceMuted ? (
-                          <VolumeX className="h-3.5 w-3.5" />
+                        {swappedTile.voiceMuted ? (
+                          <VolumeX className="h-3.5 w-3.5 text-[#FCA5A5]" />
                         ) : (
                           <Volume2 className="h-3.5 w-3.5" />
                         )}
                       </button>
                     )}
+                  </div>
+                </div>
+              ) : (
+                <div
+                  style={{
+                    transform: zoomScale > 1 ? `scale(${zoomScale})` : undefined,
+                  }}
+                  className="h-full w-full transition-transform duration-150"
+                >
+                  <VideoStream
+                    stream={focusedScreen.stream}
+                    muted={true}
+                    fit={videoFit}
+                    videoRefExternal={(el) => {
+                      screenVideoElRef.current = el;
+                    }}
+                    className="h-full w-full rounded-[4px] bg-black"
+                  />
+                </div>
+              )}
+            </div>
 
-                    <div className="absolute inset-x-1.5 bottom-1 flex items-center justify-between rounded-[3px] bg-[#141022]/90 px-2 py-0.5 text-xs">
-                      <span className="truncate font-semibold text-[#F7F3FF]">
-                        {p.profile.nickname}
-                      </span>
-                      {p.media.deafened ? (
+            {/* Side-by-Side Split Resizable Divider + Camera Grid */}
+            {prefs.stageLayout === 'split' && !swappedTile && visibleStageTiles.length > 0 && (
+              <>
+                <div
+                  role="separator"
+                  aria-orientation="vertical"
+                  onPointerDown={handleSplitDividerDown}
+                  style={{ touchAction: 'none' }}
+                  title="Arraste para redimensionar tela e câmeras"
+                  className="hidden w-2 shrink-0 cursor-col-resize items-center justify-center bg-[#2A2147] transition-colors hover:bg-[#C8B6FF] md:flex"
+                >
+                  <span className="h-10 w-0.5 rounded bg-[#6D59AA]" />
+                </div>
+
+                <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto border-t-2 border-[#352A57] bg-[#161026] p-3 md:border-t-0">
+                  <div
+                    className={`grid min-h-0 flex-1 gap-2.5 ${
+                      visibleStageTiles.length === 1
+                        ? 'grid-cols-1'
+                        : 'grid-cols-2 md:grid-cols-1'
+                    }`}
+                  >
+                    {visibleStageTiles.map((tile) => {
+                      const p = tile.participant;
+                      return (
+                        <div
+                          key={p.socketId}
+                          style={{
+                            borderColor: p.media.speaking ? '#FDE68A' : '#544387',
+                          }}
+                          className="pixel-box group relative flex min-h-[150px] items-center justify-center overflow-hidden bg-[#231B3E]"
+                        >
+                          {tile.hasVideo && tile.camStream ? (
+                            <VideoStream
+                              stream={tile.camStream}
+                              muted={true}
+                              mirrored={tile.isMe}
+                              fit="cover"
+                              className="h-full w-full"
+                            />
+                          ) : (
+                            <PixelAvatar profile={p.profile} size={72} speaking={p.media.speaking} />
+                          )}
+
+                          <div className="absolute right-2 top-2 flex items-center gap-1 opacity-90 sm:opacity-0 sm:group-hover:opacity-100">
+                            <button
+                              type="button"
+                              onClick={() => setSwappedPeerId(p.socketId)}
+                              title="Colocar câmera em destaque principal"
+                              aria-label={`Destacar ${p.profile.nickname}`}
+                              className="flex h-7 w-7 items-center justify-center rounded-[3px] border border-[#493A78] bg-[#141022]/90 text-[#C8B6FF] hover:border-[#C8B6FF] hover:text-[#F7F3FF]"
+                            >
+                              <ArrowLeftRight className="h-3.5 w-3.5" />
+                            </button>
+                            {!tile.isMe && (
+                              <button
+                                type="button"
+                                onClick={() => roomSession.toggleAudioKeyMuted(tile.voiceKey)}
+                                title={tile.voiceMuted ? 'Desmutar pessoa' : 'Mutar pessoa localmente'}
+                                className={`flex h-7 w-7 items-center justify-center rounded-[3px] border ${
+                                  tile.voiceMuted
+                                    ? 'border-[#FB7185] bg-[#3D1F35] text-[#FECDD3]'
+                                    : 'border-[#493A78] bg-[#141022]/90 text-[#DDD1FF] hover:bg-[#2B224A]'
+                                }`}
+                              >
+                                {tile.voiceMuted ? (
+                                  <VolumeX className="h-3.5 w-3.5" />
+                                ) : (
+                                  <Volume2 className="h-3.5 w-3.5" />
+                                )}
+                              </button>
+                            )}
+                          </div>
+
+                          <div className="absolute inset-x-2 bottom-2 flex items-center justify-between rounded-[3px] bg-[#141022]/90 px-2.5 py-1 text-xs">
+                            <span className="truncate font-semibold text-[#F7F3FF]">
+                              {p.profile.nickname}
+                            </span>
+                            {p.media.deafened ? (
+                              <HeadphoneOff className="h-3.5 w-3.5 shrink-0 text-[#FCA5A5]" />
+                            ) : p.media.micMuted ? (
+                              <MicOff className="h-3.5 w-3.5 shrink-0 text-[#FCA5A5]" />
+                            ) : null}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </>
+            )}
+
+            {/* Floating Draggable & Resizable Overlay Tiles (works in Theater Mode & Fullscreen too!) */}
+            {swappedTile ? (
+              <FloatingTile
+                containerRef={stageCanvasRef}
+                rect={prefs.floatingTilePos}
+                onChangeRect={(next) => updatePrefs({ floatingTilePos: next })}
+                borderColor="#FB7185"
+                label={`LIVE · ${focusedScreen.nickname}`}
+                onSwapFocus={() => setSwappedPeerId(null)}
+                swapFocusTitle="Voltar transmissão para o palco principal"
+              >
+                <VideoStream
+                  stream={focusedScreen.stream}
+                  muted={true}
+                  fit="contain"
+                  videoRefExternal={(el) => {
+                    screenVideoElRef.current = el;
+                  }}
+                  className="h-full w-full bg-black"
+                />
+              </FloatingTile>
+            ) : (
+              prefs.stageLayout === 'floating' &&
+              visibleStageTiles.map((tile, idx) => {
+                const p = tile.participant;
+                const defaultSlots: FloatingTileRect[] = [
+                  prefs.floatingTilePos,
+                  { xPct: 0.02, yPct: 0.68, width: 192 },
+                  { xPct: 0.72, yPct: 0.04, width: 192 },
+                  { xPct: 0.02, yPct: 0.04, width: 192 },
+                ];
+                const fallbackSlot = defaultSlots[idx % defaultSlots.length]!;
+                const rect =
+                  idx === 0
+                    ? prefs.floatingTilePos
+                    : (extraFloatingRects[p.socketId] ?? fallbackSlot);
+
+                return (
+                  <FloatingTile
+                    key={p.socketId}
+                    containerRef={stageCanvasRef}
+                    rect={rect}
+                    onChangeRect={(next) => {
+                      if (idx === 0) {
+                        updatePrefs({ floatingTilePos: next });
+                      } else {
+                        setExtraFloatingRects((prev) => ({ ...prev, [p.socketId]: next }));
+                      }
+                    }}
+                    isSpeaking={p.media.speaking}
+                    isMutedByMe={tile.voiceMuted}
+                    onToggleMute={
+                      !tile.isMe ? () => roomSession.toggleAudioKeyMuted(tile.voiceKey) : undefined
+                    }
+                    onSwapFocus={() => setSwappedPeerId(p.socketId)}
+                    swapFocusTitle={`Colocar ${p.profile.nickname} em destaque principal`}
+                    label={tile.isMe ? `${p.profile.nickname} (você)` : p.profile.nickname}
+                    statusBadge={
+                      p.media.deafened ? (
                         <HeadphoneOff className="h-3 w-3 shrink-0 text-[#FCA5A5]" />
                       ) : p.media.micMuted ? (
                         <MicOff className="h-3 w-3 shrink-0 text-[#FCA5A5]" />
-                      ) : null}
-                    </div>
-                  </div>
+                      ) : null
+                    }
+                  >
+                    {tile.hasVideo && tile.camStream ? (
+                      <VideoStream
+                        stream={tile.camStream}
+                        muted={true}
+                        mirrored={tile.isMe}
+                        fit="cover"
+                        className="h-full w-full"
+                      />
+                    ) : (
+                      <div className="flex h-full w-full items-center justify-center bg-[#231B3E]">
+                        <PixelAvatar profile={p.profile} size={56} speaking={p.media.speaking} />
+                      </div>
+                    )}
+                  </FloatingTile>
                 );
-              })}
-            </div>
-          )}
+              })
+            )}
+          </div>
+
+          {/* Resizable Bottom Participant Strip (Embaixo mode: P / M / G) */}
+          {prefs.stageLayout === 'strip' &&
+            !swappedTile &&
+            visibleStageTiles.length > 0 &&
+            !isFullscreen && (
+              <div className="flex gap-2.5 overflow-x-auto border-t-2 border-[#352A57] bg-[#18122B] px-4 py-2.5">
+                {visibleStageTiles.map((tile) => {
+                  const p = tile.participant;
+                  return (
+                    <div
+                      key={p.socketId}
+                      style={{
+                        borderColor: p.media.speaking ? '#FDE68A' : '#4E3E7E',
+                      }}
+                      className={`group relative flex shrink-0 items-center justify-center overflow-hidden rounded-[4px] border-2 bg-[#231B3E] ${STRIP_SIZE_CLASSES[prefs.stripSize]}`}
+                    >
+                      {tile.hasVideo && tile.camStream ? (
+                        <VideoStream
+                          stream={tile.camStream}
+                          muted={true}
+                          mirrored={tile.isMe}
+                          fit="cover"
+                          className="h-full w-full"
+                        />
+                      ) : (
+                        <PixelAvatar
+                          profile={p.profile}
+                          size={prefs.stripSize === 'lg' ? 76 : prefs.stripSize === 'md' ? 60 : 48}
+                          speaking={p.media.speaking}
+                        />
+                      )}
+
+                      <div className="absolute right-1.5 top-1.5 flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => setSwappedPeerId(p.socketId)}
+                          title="Colocar câmera em destaque principal"
+                          aria-label={`Destacar ${p.profile.nickname}`}
+                          className="flex h-7 w-7 items-center justify-center rounded-[3px] border border-[#493A78] bg-[#141022]/85 text-[#C8B6FF] hover:border-[#C8B6FF] hover:text-[#F7F3FF]"
+                        >
+                          <ArrowLeftRight className="h-3.5 w-3.5" />
+                        </button>
+
+                        {!tile.isMe && (
+                          <button
+                            type="button"
+                            onClick={() => roomSession.toggleAudioKeyMuted(tile.voiceKey)}
+                            title={tile.voiceMuted ? 'Desmutar pessoa' : 'Mutar pessoa localmente'}
+                            aria-label={
+                              tile.voiceMuted
+                                ? `Desmutar ${p.profile.nickname}`
+                                : `Mutar ${p.profile.nickname}`
+                            }
+                            className={`flex h-7 w-7 items-center justify-center rounded-[3px] border ${
+                              tile.voiceMuted
+                                ? 'border-[#FB7185] bg-[#3D1F35] text-[#FECDD3]'
+                                : 'border-[#493A78] bg-[#141022]/85 text-[#DDD1FF] hover:bg-[#2B224A]'
+                            }`}
+                          >
+                            {tile.voiceMuted ? (
+                              <VolumeX className="h-3.5 w-3.5" />
+                            ) : (
+                              <Volume2 className="h-3.5 w-3.5" />
+                            )}
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="absolute inset-x-1.5 bottom-1 flex items-center justify-between rounded-[3px] bg-[#141022]/90 px-2 py-0.5 text-xs">
+                        <span className="truncate font-semibold text-[#F7F3FF]">
+                          {p.profile.nickname}
+                        </span>
+                        {p.media.deafened ? (
+                          <HeadphoneOff className="h-3 w-3 shrink-0 text-[#FCA5A5]" />
+                        ) : p.media.micMuted ? (
+                          <MicOff className="h-3 w-3 shrink-0 text-[#FCA5A5]" />
+                        ) : null}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
         </div>
       ) : (
         /* Normal Voice & Camera Grid Stage over the Moonlit Pixel Lake */

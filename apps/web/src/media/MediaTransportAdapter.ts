@@ -43,6 +43,7 @@ export interface MediaTransportAdapter {
     preset: ScreenQualityPreset,
     codec: PreferredCodec,
     includeSystemAudio: boolean,
+    restrictOwnAudio?: boolean,
   ): Promise<MediaStream>;
   updateScreenQuality(preset: ScreenQualityPreset, codec: PreferredCodec): Promise<void>;
   stopScreenShare(): Promise<void>;

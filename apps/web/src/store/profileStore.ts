@@ -9,6 +9,15 @@ import {
 
 const STORAGE_KEY = 'lazynuki.profile.v1';
 
+export type StageLayoutMode = 'floating' | 'split' | 'strip' | 'hidden';
+export type StripSize = 'sm' | 'md' | 'lg';
+
+export interface FloatingTileRect {
+  xPct: number;
+  yPct: number;
+  width: number;
+}
+
 export interface AudioVideoPrefs {
   micDeviceId: string;
   camDeviceId: string;
@@ -20,6 +29,12 @@ export interface AudioVideoPrefs {
   defaultScreenPreset: ScreenQualityId;
   preferredCodec: PreferredCodec;
   includeSystemAudio: boolean;
+  restrictOwnAudio: boolean;
+  stageLayout: StageLayoutMode;
+  stripSize: StripSize;
+  splitRatio: number;
+  onlyVideoParticipants: boolean;
+  floatingTilePos: FloatingTileRect;
 }
 
 interface PersistedState {
@@ -50,6 +65,12 @@ const DEFAULT_PREFS: AudioVideoPrefs = {
   defaultScreenPreset: '1080p60',
   preferredCodec: 'auto',
   includeSystemAudio: true,
+  restrictOwnAudio: true,
+  stageLayout: 'floating',
+  stripSize: 'md',
+  splitRatio: 0.68,
+  onlyVideoParticipants: false,
+  floatingTilePos: { xPct: 0.72, yPct: 0.62, width: 260 },
 };
 
 function loadInitial(): PersistedState {

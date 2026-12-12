@@ -172,11 +172,19 @@ export class P2PMeshTransport implements MediaTransportAdapter {
     preset: ScreenQualityPreset,
     codec: PreferredCodec,
     includeSystemAudio: boolean,
+    restrictOwnAudio = true,
   ): Promise<MediaStream> {
     await this.stopScreenShare();
 
+    const supported =
+      (navigator.mediaDevices?.getSupportedConstraints?.() as
+        | (MediaTrackSupportedConstraints & { restrictOwnAudio?: boolean })
+        | undefined) ?? undefined;
+    const canRestrictOwn = Boolean(supported?.restrictOwnAudio && restrictOwnAudio);
+
     const displayOptions: DisplayMediaStreamOptions & {
       systemAudio?: 'include' | 'exclude';
+      windowAudio?: 'system' | 'window' | 'exclude';
       selfBrowserSurface?: 'include' | 'exclude';
       surfaceSwitching?: 'include' | 'exclude';
     } = {
@@ -186,15 +194,17 @@ export class P2PMeshTransport implements MediaTransportAdapter {
         frameRate: { ideal: preset.frameRate, max: preset.frameRate },
       },
       audio: includeSystemAudio
-        ? {
+        ? ({
             echoCancellation: false,
             noiseSuppression: false,
             autoGainControl: false,
             channelCount: 2,
             sampleRate: 48000,
-          }
+            ...(canRestrictOwn ? { restrictOwnAudio: true } : {}),
+          } as MediaTrackConstraints & { restrictOwnAudio?: boolean })
         : false,
       systemAudio: includeSystemAudio ? 'include' : 'exclude',
+      windowAudio: includeSystemAudio ? 'window' : 'exclude',
       selfBrowserSurface: 'exclude',
       surfaceSwitching: 'include',
     };

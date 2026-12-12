@@ -389,16 +389,23 @@ class RoomSessionController {
     presetId: ScreenQualityId,
     codec: PreferredCodec,
     includeSystemAudio: boolean,
+    restrictOwnAudio = true,
   ): Promise<boolean> {
     if (!this.transport) return false;
     const preset = SCREEN_QUALITY_PRESETS[presetId];
     try {
-      const stream = await this.transport.startScreenShare(preset, codec, includeSystemAudio);
+      const stream = await this.transport.startScreenShare(
+        preset,
+        codec,
+        includeSystemAudio,
+        restrictOwnAudio,
+      );
       this.activePresetId = presetId;
       useProfileStore.getState().updatePrefs({
         defaultScreenPreset: presetId,
         preferredCodec: codec,
         includeSystemAudio,
+        restrictOwnAudio,
       });
       useRoomStore.getState().setLocalScreenStream(stream);
       useRoomStore.getState().setFocusedScreenSocketId(this.socket?.id ?? null);
@@ -407,12 +414,19 @@ class RoomSessionController {
         screenQualityLabel: preset.shortLabel,
       });
       this.mixer.playChime('live');
-      const hasAudio = stream.getAudioTracks().length > 0;
+      const audioTrack = stream.getAudioTracks()[0];
+      const hasAudio = Boolean(audioTrack);
+      const trackSettings = audioTrack?.getSettings?.() as
+        | (MediaTrackSettings & { restrictOwnAudio?: boolean })
+        | undefined;
+      const antiEchoActive = Boolean(trackSettings?.restrictOwnAudio);
       useRoomStore
         .getState()
         .showToast(
           hasAudio
-            ? `Transmitindo em ${preset.shortLabel} com som!`
+            ? antiEchoActive
+              ? `Transmitindo em ${preset.shortLabel} com som (anti-retorno ativo!)`
+              : `Transmitindo em ${preset.shortLabel} com som!`
             : `Transmitindo em ${preset.shortLabel} (sem áudio do sistema selecionado).`,
         );
       return true;
