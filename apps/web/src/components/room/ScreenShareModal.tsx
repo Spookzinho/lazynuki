@@ -30,6 +30,7 @@ export const ScreenShareModal: FC<ScreenShareModalProps> = ({ isAlreadySharing, 
   const [codec, setCodec] = useState<PreferredCodec>(prefs.preferredCodec);
   const [includeAudio, setIncludeAudio] = useState<boolean>(prefs.includeSystemAudio);
   const [restrictOwnAudio, setRestrictOwnAudio] = useState<boolean>(prefs.restrictOwnAudio);
+  const [antiEchoDucking, setAntiEchoDucking] = useState<boolean>(prefs.antiEchoDucking);
   const [busy, setBusy] = useState(false);
 
   const supportsRestrictOwnAudio = Boolean(
@@ -52,6 +53,7 @@ export const ScreenShareModal: FC<ScreenShareModalProps> = ({ isAlreadySharing, 
           codec,
           includeAudio,
           restrictOwnAudio,
+          antiEchoDucking,
         );
         if (started) onClose();
       }
@@ -187,6 +189,23 @@ export const ScreenShareModal: FC<ScreenShareModalProps> = ({ isAlreadySharing, 
                       type="checkbox"
                       checked={restrictOwnAudio}
                       onChange={(e) => setRestrictOwnAudio(e.target.checked)}
+                      className="h-5 w-5 shrink-0 accent-[#C8B6FF]"
+                    />
+                  </label>
+                  <label className="flex cursor-pointer items-center justify-between gap-3 border-t border-[#261D42] pt-2">
+                    <div>
+                      <span className="text-xs font-semibold text-[#F7F3FF]">
+                        Atenuar áudio da tela quando alguém falar (anti-eco extra)
+                      </span>
+                      <span className="mt-0.5 block text-[11px] leading-snug text-[#A694CF]">
+                        Baixa rapidamente o som da transmissão (-16 dB) enquanto ela fala para zerar
+                        qualquer eco residual.
+                      </span>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={antiEchoDucking}
+                      onChange={(e) => setAntiEchoDucking(e.target.checked)}
                       className="h-5 w-5 shrink-0 accent-[#C8B6FF]"
                     />
                   </label>

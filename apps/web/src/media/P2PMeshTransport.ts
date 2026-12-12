@@ -66,6 +66,7 @@ export class P2PMeshTransport implements MediaTransportAdapter {
   private localAudioTrack: MediaStreamTrack | null = null;
   private localCameraTrack: MediaStreamTrack | null = null;
   private localScreenStream: MediaStream | null = null;
+  private rawScreenAudioTrack: MediaStreamTrack | null = null;
   private activeScreenPreset: ScreenQualityPreset | null = null;
   private activePreferredCodec: PreferredCodec = 'auto';
   private statsTimer: number | null = null;
@@ -173,6 +174,7 @@ export class P2PMeshTransport implements MediaTransportAdapter {
     codec: PreferredCodec,
     includeSystemAudio: boolean,
     restrictOwnAudio = true,
+    antiEchoDucking = true,
   ): Promise<MediaStream> {
     await this.stopScreenShare();
 
@@ -224,6 +226,22 @@ export class P2PMeshTransport implements MediaTransportAdapter {
           this.callbacks.onScreenEndedExternally();
         });
       };
+    }
+
+    const rawAudioTrack = stream.getAudioTracks()[0] ?? null;
+    if (rawAudioTrack) {
+      const trackSettings = rawAudioTrack.getSettings?.() as
+        | (MediaTrackSettings & { restrictOwnAudio?: boolean })
+        | undefined;
+      const shouldDuck = antiEchoDucking || !trackSettings?.restrictOwnAudio;
+      if (shouldDuck && this.callbacks.transformScreenAudioTrack) {
+        const processed = this.callbacks.transformScreenAudioTrack(rawAudioTrack);
+        if (processed !== rawAudioTrack) {
+          this.rawScreenAudioTrack = rawAudioTrack;
+          stream.removeTrack(rawAudioTrack);
+          stream.addTrack(processed);
+        }
+      }
     }
 
     this.localScreenStream = stream;
@@ -299,6 +317,14 @@ export class P2PMeshTransport implements MediaTransportAdapter {
     for (const track of oldStream.getTracks()) {
       track.onended = null;
       track.stop();
+    }
+    if (this.rawScreenAudioTrack) {
+      try {
+        this.rawScreenAudioTrack.stop();
+      } catch {
+        // Ignore
+      }
+      this.rawScreenAudioTrack = null;
     }
   }
 

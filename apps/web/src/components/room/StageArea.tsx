@@ -24,9 +24,9 @@ import {
   Settings2,
   SlidersHorizontal,
   Users,
-  Video,
   Volume2,
   VolumeX,
+  X,
   ZoomIn,
 } from 'lucide-react';
 import { roomSession } from '../../services/roomSession';
@@ -115,6 +115,7 @@ export const StageArea: FC<StageAreaProps> = ({
   const [openCardAudioId, setOpenCardAudioId] = useState<string | null>(null);
   const [peerConnSlow, setPeerConnSlow] = useState(false);
   const [swappedPeerId, setSwappedPeerId] = useState<string | null>(null);
+  const [layoutMenuOpen, setLayoutMenuOpen] = useState(false);
   const [extraFloatingRects, setExtraFloatingRects] = useState<Record<string, FloatingTileRect>>({});
   const hudHideTimerRef = useRef<number | null>(null);
 
@@ -188,6 +189,7 @@ export const StageArea: FC<StageAreaProps> = ({
       if (theaterMode) setTheaterMode(false);
       if (screenMinimized) setScreenMinimized(false);
       setSwappedPeerId(null);
+      setLayoutMenuOpen(false);
       setZoomIndex(0);
       if (document.fullscreenElement) {
         void document.exitFullscreen().catch(() => {});
@@ -696,76 +698,20 @@ export const StageArea: FC<StageAreaProps> = ({
                 </>
               )}
 
-              {/* Layout Switcher (Flutuante / Lado a Lado / Embaixo / Oculto) */}
-              <div className="flex items-center rounded-[4px] border-2 border-[#483975] bg-[#141022] p-0.5">
-                {LAYOUT_OPTIONS.map((opt) => {
-                  const Icon = opt.icon;
-                  const active = prefs.stageLayout === opt.id;
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => updatePrefs({ stageLayout: opt.id })}
-                      title={`Disposição: ${opt.label}`}
-                      aria-label={`Layout ${opt.label}`}
-                      className={`inline-flex min-h-[30px] items-center gap-1 rounded-[3px] px-2 text-[11px] font-semibold transition ${
-                        active
-                          ? 'bg-[#C8B6FF] text-[#141022]'
-                          : 'text-[#CDC2E8] hover:text-[#F7F3FF]'
-                      }`}
-                    >
-                      <Icon className="h-3.5 w-3.5" />
-                      <span className="hidden lg:inline">{opt.shortLabel}</span>
-                    </button>
-                  );
-                })}
-              </div>
-
-              {/* Strip Size Quick Toggle (when using Embaixo strip) */}
-              {prefs.stageLayout === 'strip' && !swappedTile && visibleStageTiles.length > 0 && (
-                <div className="flex items-center rounded-[4px] border-2 border-[#483975] bg-[#141022] p-0.5 font-mono text-[10px] font-bold">
-                  {(
-                    [
-                      { id: 'sm', label: 'P' },
-                      { id: 'md', label: 'M' },
-                      { id: 'lg', label: 'G' },
-                    ] as const
-                  ).map((sz) => (
-                    <button
-                      key={sz.id}
-                      type="button"
-                      onClick={() => updatePrefs({ stripSize: sz.id })}
-                      title={`Tamanho da faixa: ${sz.label}`}
-                      className={`min-h-[28px] min-w-[26px] rounded-[3px] px-1.5 ${
-                        prefs.stripSize === sz.id
-                          ? 'bg-[#FDE68A] text-[#141022]'
-                          : 'text-[#CDC2E8] hover:text-[#F7F3FF]'
-                      }`}
-                    >
-                      {sz.label}
-                    </button>
-                  ))}
-                </div>
-              )}
-
-              {/* Filter: Only Camera Participants */}
+              {/* Single Clean "Disposição" Popover Trigger */}
               <button
                 type="button"
-                onClick={() => updatePrefs({ onlyVideoParticipants: !prefs.onlyVideoParticipants })}
-                title={
-                  prefs.onlyVideoParticipants
-                    ? 'Mostrando só quem está com câmera (clique para ver todos)'
-                    : 'Mostrar só quem está com câmera ligada'
-                }
-                aria-label="Filtrar só câmeras"
-                className={`pixel-btn inline-flex min-h-[38px] items-center gap-1 px-2 text-xs font-semibold ${
-                  prefs.onlyVideoParticipants
+                onClick={() => setLayoutMenuOpen((v) => !v)}
+                title="Escolher disposição das câmeras e ajustes do vídeo"
+                aria-label="Disposição da tela"
+                className={`pixel-btn inline-flex min-h-[38px] items-center gap-1.5 px-3 py-1 text-xs font-semibold ${
+                  layoutMenuOpen
                     ? 'border-[#C8B6FF] bg-[#3E3169] text-[#F7F3FF]'
                     : 'bg-[#2A2147] text-[#DDD1FF] hover:bg-[#382C5E]'
                 }`}
               >
-                <Video className="h-3.5 w-3.5" />
-                <span className="hidden 2xl:inline">Só cams</span>
+                <Layers className="h-3.5 w-3.5 text-[#C8B6FF]" />
+                <span>Disposição</span>
               </button>
 
               {swappedTile && (
@@ -780,42 +726,14 @@ export const StageArea: FC<StageAreaProps> = ({
                 </button>
               )}
 
-              {/* Fit (Contain / Cover) */}
-              <button
-                type="button"
-                onClick={() => setVideoFit((f) => (f === 'contain' ? 'cover' : 'contain'))}
-                title={videoFit === 'contain' ? 'Preencher tela (sem bordas)' : 'Encaixar vídeo inteiro'}
-                aria-label="Alternar encaixe do vídeo"
-                className={`pixel-btn flex min-h-[38px] min-w-[38px] items-center justify-center ${
-                  videoFit === 'cover'
-                    ? 'border-[#C8B6FF] bg-[#3E3169] text-[#F7F3FF]'
-                    : 'bg-[#2A2147] text-[#DDD1FF] hover:bg-[#382C5E]'
-                }`}
-              >
-                <Scan className="h-4 w-4" />
-              </button>
-
-              {/* Zoom (100% / 125% / 150%) */}
-              <button
-                type="button"
-                onClick={() => setZoomIndex((z) => (z + 1) % ZOOM_STEPS.length)}
-                title={`Zoom do vídeo (${Math.round(zoomScale * 100)}%)`}
-                aria-label="Zoom do vídeo"
-                className={`pixel-btn inline-flex min-h-[38px] items-center gap-1 px-2 text-xs font-mono font-semibold ${
-                  zoomScale > 1
-                    ? 'border-[#C8B6FF] bg-[#3E3169] text-[#F7F3FF]'
-                    : 'bg-[#2A2147] text-[#DDD1FF] hover:bg-[#382C5E]'
-                }`}
-              >
-                <ZoomIn className="h-3.5 w-3.5" />
-                {zoomScale > 1 && <span>{Math.round(zoomScale * 100)}%</span>}
-              </button>
-
               {/* Minimize Stream (keeps stream live, shows participants/lake!) */}
               {!isFullscreen && (
                 <button
                   type="button"
-                  onClick={() => setScreenMinimized(true)}
+                  onClick={() => {
+                    setLayoutMenuOpen(false);
+                    setScreenMinimized(true);
+                  }}
                   title="Minimizar transmissão (continuar vendo a sala)"
                   aria-label="Minimizar transmissão"
                   className="pixel-btn flex min-h-[38px] min-w-[38px] items-center justify-center bg-[#2A2147] text-[#DDD1FF] hover:bg-[#382C5E]"
@@ -823,17 +741,6 @@ export const StageArea: FC<StageAreaProps> = ({
                   <Minimize2 className="h-4 w-4" />
                 </button>
               )}
-
-              {/* Picture-in-Picture */}
-              <button
-                type="button"
-                onClick={() => void handlePip()}
-                title="Picture-in-Picture (janela flutuante)"
-                aria-label="Picture-in-Picture"
-                className="pixel-btn flex min-h-[38px] min-w-[38px] items-center justify-center bg-[#2A2147] text-[#DDD1FF] hover:bg-[#382C5E]"
-              >
-                <PictureInPicture2 className="h-4 w-4" />
-              </button>
 
               {/* Theater Mode */}
               {!isFullscreen && (
@@ -889,6 +796,127 @@ export const StageArea: FC<StageAreaProps> = ({
               </button>
             </div>
           </div>
+
+          {/* Clean "Disposição da Tela" Popover */}
+          {layoutMenuOpen && (
+            <div className="pixel-box absolute right-3 top-14 z-40 w-72 max-w-[92vw] bg-[#161126] p-3.5 text-xs shadow-xl">
+              <div className="mb-3 flex items-center justify-between border-b-2 border-[#352A57] pb-2">
+                <span className="font-pixel text-[11px] tracking-wide text-[#F7F3FF]">
+                  DISPOSIÇÃO DA TELA
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setLayoutMenuOpen(false)}
+                  aria-label="Fechar disposição"
+                  className="flex h-7 w-7 items-center justify-center rounded-[4px] text-[#CDC2E8] hover:bg-[#2B224A] hover:text-[#F7F3FF]"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+
+              <p className="mb-1.5 text-[11px] font-semibold text-[#B8A8DF]">
+                Onde mostrar as câmeras
+              </p>
+              <div className="grid grid-cols-2 gap-1.5">
+                {LAYOUT_OPTIONS.map((opt) => {
+                  const Icon = opt.icon;
+                  const active = prefs.stageLayout === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => updatePrefs({ stageLayout: opt.id })}
+                      aria-label={`Layout ${opt.label}`}
+                      className={`flex min-h-[38px] items-center gap-2 rounded-[4px] border-2 px-2.5 py-1.5 text-left font-semibold transition ${
+                        active
+                          ? 'border-[#DDD1FF] bg-[#362A5E] text-[#F7F3FF]'
+                          : 'border-[#3A2E61] bg-[#1E1736] text-[#CDC2E8] hover:border-[#5A4891] hover:text-[#F7F3FF]'
+                      }`}
+                    >
+                      <Icon className="h-3.5 w-3.5 shrink-0 text-[#C8B6FF]" />
+                      <span>{opt.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {prefs.stageLayout === 'strip' && (
+                <div className="mt-3 flex items-center justify-between rounded-[4px] border border-[#352A57] bg-[#1E1736] px-2.5 py-2">
+                  <span className="font-semibold text-[#DDD1FF]">Tamanho da faixa</span>
+                  <div className="flex items-center gap-1 font-mono text-[10px] font-bold">
+                    {(
+                      [
+                        { id: 'sm', label: 'P' },
+                        { id: 'md', label: 'M' },
+                        { id: 'lg', label: 'G' },
+                      ] as const
+                    ).map((sz) => (
+                      <button
+                        key={sz.id}
+                        type="button"
+                        onClick={() => updatePrefs({ stripSize: sz.id })}
+                        className={`min-h-[26px] min-w-[26px] rounded-[3px] border px-1.5 ${
+                          prefs.stripSize === sz.id
+                            ? 'border-[#FDE68A] bg-[#FDE68A] text-[#141022]'
+                            : 'border-[#493A78] bg-[#141022] text-[#CDC2E8]'
+                        }`}
+                      >
+                        {sz.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <label className="mt-3 flex cursor-pointer items-center justify-between gap-2 rounded-[4px] border border-[#352A57] bg-[#1E1736] px-2.5 py-2">
+                <span className="font-semibold text-[#DDD1FF]">Só quem tem câmera</span>
+                <input
+                  type="checkbox"
+                  checked={prefs.onlyVideoParticipants}
+                  onChange={(e) => updatePrefs({ onlyVideoParticipants: e.target.checked })}
+                  className="h-4 w-4 accent-[#C8B6FF]"
+                />
+              </label>
+
+              <p className="mt-3 mb-1.5 text-[11px] font-semibold text-[#B8A8DF]">
+                Ajustes do vídeo
+              </p>
+              <div className="grid grid-cols-3 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setVideoFit((f) => (f === 'contain' ? 'cover' : 'contain'))}
+                  className={`flex min-h-[34px] items-center justify-center gap-1 rounded-[4px] border-2 px-2 font-semibold ${
+                    videoFit === 'cover'
+                      ? 'border-[#C8B6FF] bg-[#362A5E] text-[#F7F3FF]'
+                      : 'border-[#3A2E61] bg-[#1E1736] text-[#CDC2E8]'
+                  }`}
+                >
+                  <Scan className="h-3.5 w-3.5" />
+                  <span>{videoFit === 'cover' ? 'Cheio' : 'Encaixe'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setZoomIndex((z) => (z + 1) % ZOOM_STEPS.length)}
+                  className={`flex min-h-[34px] items-center justify-center gap-1 rounded-[4px] border-2 px-2 font-mono font-semibold ${
+                    zoomScale > 1
+                      ? 'border-[#C8B6FF] bg-[#362A5E] text-[#F7F3FF]'
+                      : 'border-[#3A2E61] bg-[#1E1736] text-[#CDC2E8]'
+                  }`}
+                >
+                  <ZoomIn className="h-3.5 w-3.5" />
+                  <span>{Math.round(zoomScale * 100)}%</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handlePip()}
+                  className="flex min-h-[34px] items-center justify-center gap-1 rounded-[4px] border-2 border-[#3A2E61] bg-[#1E1736] px-2 font-semibold text-[#CDC2E8] hover:border-[#5A4891] hover:text-[#F7F3FF]"
+                >
+                  <PictureInPicture2 className="h-3.5 w-3.5" />
+                  <span>PiP</span>
+                </button>
+              </div>
+            </div>
+          )}
 
           {/* Flexible Stage Canvas: Swapped Focus, Side-by-Side Split, Floating Overlays, or Resizable Bottom Strip */}
           <div

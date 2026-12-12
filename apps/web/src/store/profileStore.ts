@@ -30,6 +30,7 @@ export interface AudioVideoPrefs {
   preferredCodec: PreferredCodec;
   includeSystemAudio: boolean;
   restrictOwnAudio: boolean;
+  antiEchoDucking: boolean;
   stageLayout: StageLayoutMode;
   stripSize: StripSize;
   splitRatio: number;
@@ -66,6 +67,7 @@ const DEFAULT_PREFS: AudioVideoPrefs = {
   preferredCodec: 'auto',
   includeSystemAudio: true,
   restrictOwnAudio: true,
+  antiEchoDucking: true,
   stageLayout: 'floating',
   stripSize: 'md',
   splitRatio: 0.68,

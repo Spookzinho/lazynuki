@@ -17,12 +17,6 @@ interface FloatingTileProps {
   children: ReactNode;
 }
 
-const SIZE_PRESETS = [
-  { id: 'P', width: 192 },
-  { id: 'M', width: 272 },
-  { id: 'G', width: 384 },
-] as const;
-
 export const FloatingTile: FC<FloatingTileProps> = ({
   containerRef,
   rect,
@@ -144,18 +138,6 @@ export const FloatingTile: FC<FloatingTileProps> = ({
     window.addEventListener('pointercancel', onUp);
   };
 
-  const applyPresetWidth = (targetWidth: number) => {
-    const safeW = Math.min(targetWidth, Math.max(168, bounds.width - 16));
-    const safeH = Math.round((safeW * 9) / 16);
-    const nx = Math.max(8, Math.min(bounds.width - safeW - 8, clampedX));
-    const ny = Math.max(8, Math.min(bounds.height - safeH - 8, clampedY));
-    onChangeRect({
-      xPct: bounds.width > 0 ? nx / bounds.width : rect.xPct,
-      yPct: bounds.height > 0 ? ny / bounds.height : rect.yPct,
-      width: Math.round(safeW),
-    });
-  };
-
   return (
     <div
       data-floating-tile={label}
@@ -188,22 +170,6 @@ export const FloatingTile: FC<FloatingTileProps> = ({
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
-          {SIZE_PRESETS.map((preset) => (
-            <button
-              key={preset.id}
-              type="button"
-              onClick={() => applyPresetWidth(preset.width)}
-              title={`Tamanho ${preset.id} (${preset.width}px)`}
-              className={`rounded-[3px] border px-1.5 py-0.5 font-mono text-[10px] font-bold ${
-                Math.abs(clampedW - preset.width) < 35
-                  ? 'border-[#DDD1FF] bg-[#C8B6FF] text-[#141022]'
-                  : 'border-[#493A78] bg-[#241C40] text-[#CDC2E8] hover:text-[#F7F3FF]'
-              }`}
-            >
-              {preset.id}
-            </button>
-          ))}
-
           {onSwapFocus && (
             <button
               type="button"

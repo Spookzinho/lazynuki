@@ -218,12 +218,14 @@ class RoomSessionController {
           useRoomStore.getState().setTelemetry(telemetry);
         },
         onScreenEndedExternally: () => {
+          this.mixer.stopScreenAudioAntiEcho();
           useRoomStore.getState().setLocalScreenStream(null);
           useRoomStore.getState().setTheaterMode(false);
           useRoomStore.getState().setScreenMinimized(false);
           this.patchLocalMedia({ screenSharing: false, screenQualityLabel: undefined }, { screenQualityLabel: null });
           useRoomStore.getState().showToast('Transmissão de tela encerrada.');
         },
+        transformScreenAudioTrack: (rawTrack) => this.mixer.processScreenAudioTrack(rawTrack),
       },
     });
     this.transport = mesh;
@@ -390,6 +392,7 @@ class RoomSessionController {
     codec: PreferredCodec,
     includeSystemAudio: boolean,
     restrictOwnAudio = true,
+    antiEchoDucking = true,
   ): Promise<boolean> {
     if (!this.transport) return false;
     const preset = SCREEN_QUALITY_PRESETS[presetId];
@@ -399,6 +402,7 @@ class RoomSessionController {
         codec,
         includeSystemAudio,
         restrictOwnAudio,
+        antiEchoDucking,
       );
       this.activePresetId = presetId;
       useProfileStore.getState().updatePrefs({
@@ -406,6 +410,7 @@ class RoomSessionController {
         preferredCodec: codec,
         includeSystemAudio,
         restrictOwnAudio,
+        antiEchoDucking,
       });
       useRoomStore.getState().setLocalScreenStream(stream);
       useRoomStore.getState().setFocusedScreenSocketId(this.socket?.id ?? null);
@@ -419,7 +424,7 @@ class RoomSessionController {
       const trackSettings = audioTrack?.getSettings?.() as
         | (MediaTrackSettings & { restrictOwnAudio?: boolean })
         | undefined;
-      const antiEchoActive = Boolean(trackSettings?.restrictOwnAudio);
+      const antiEchoActive = Boolean(trackSettings?.restrictOwnAudio) || antiEchoDucking;
       useRoomStore
         .getState()
         .showToast(
@@ -456,6 +461,7 @@ class RoomSessionController {
   }
 
   async stopScreenShare(): Promise<void> {
+    this.mixer.stopScreenAudioAntiEcho();
     await this.transport?.stopScreenShare();
     const store = useRoomStore.getState();
     store.setLocalScreenStream(null);
@@ -556,6 +562,7 @@ class RoomSessionController {
     this.mixer.playChime('leave');
     this.socket?.emit('room:leave');
 
+    this.mixer.stopScreenAudioAntiEcho();
     this.mixer.stopLocalVad();
     this.bufferedSignals = [];
     this.transport?.destroy();

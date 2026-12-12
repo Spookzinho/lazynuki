@@ -7,6 +7,7 @@ interface RemoteAudioChannel {
   audioEl: HTMLAudioElement;
   source: MediaStreamAudioSourceNode | null;
   gainNode: GainNode | null;
+  analyser: AnalyserNode | null;
 }
 
 function isSafariWebKit(): boolean {
@@ -48,6 +49,14 @@ export class AudioMixer {
   private vadTimer: number | null = null;
   private lastSpeaking = false;
   private quietFrames = 0;
+
+  // Outgoing screen-audio sidechain anti-echo ducking state
+  private screenSource: MediaStreamAudioSourceNode | null = null;
+  private screenDuckGain: GainNode | null = null;
+  private screenDest: MediaStreamAudioDestinationNode | null = null;
+  private screenDuckTimer: number | null = null;
+  private screenDuckRawTrack: MediaStreamTrack | null = null;
+  private screenDuckHoldFrames = 0;
 
   onAudioBlockedChange(cb: (blocked: boolean) => void): void {
     this.onAudioBlockedCb = cb;
@@ -152,10 +161,17 @@ export class AudioMixer {
       const source = ctx.createMediaStreamSource(ch.audioOnly);
       const gainNode = ctx.createGain();
       gainNode.gain.value = this.effectiveChannelGain(ch.key);
+      let analyser: AnalyserNode | null = null;
+      if (ch.key.endsWith(':voice')) {
+        analyser = ctx.createAnalyser();
+        analyser.fftSize = 256;
+        source.connect(analyser);
+      }
       source.connect(gainNode);
       gainNode.connect(this.masterGain ?? ctx.destination);
       ch.source = source;
       ch.gainNode = gainNode;
+      ch.analyser = analyser;
     } catch {
       // Fall back cleanly to direct <audio> playback
     }
@@ -273,6 +289,7 @@ export class AudioMixer {
       audioEl,
       source: null,
       gainNode: null,
+      analyser: null,
     };
 
     if (ctx && ctx.state === 'running' && !isSafariWebKit()) {
@@ -308,6 +325,7 @@ export class AudioMixer {
     try {
       existing.source?.disconnect();
       existing.gainNode?.disconnect();
+      existing.analyser?.disconnect();
       existing.audioEl.pause();
       existing.audioEl.srcObject = null;
       existing.audioEl.remove();
@@ -434,7 +452,101 @@ export class AudioMixer {
     }
   }
 
+  /**
+   * Routes outgoing screen/system audio through a stereo Web Audio sidechain GainNode that
+   * attenuates (-16 dB) whenever any remote voice channel is actively speaking, eliminating
+   * residual loopback echo even on browsers without OS-level restrictOwnAudio isolation.
+   */
+  processScreenAudioTrack(rawTrack: MediaStreamTrack): MediaStreamTrack {
+    this.stopScreenAudioAntiEcho();
+    const ctx = this.ensureContext();
+    if (!ctx || ctx.state !== 'running' || isSafariWebKit()) {
+      return rawTrack;
+    }
+
+    try {
+      const source = ctx.createMediaStreamSource(new MediaStream([rawTrack]));
+      const duckGain = ctx.createGain();
+      duckGain.gain.value = 1;
+      const dest = ctx.createMediaStreamDestination();
+      dest.channelCount = 2;
+      dest.channelCountMode = 'explicit';
+
+      source.connect(duckGain);
+      duckGain.connect(dest);
+
+      const processedTrack = dest.stream.getAudioTracks()[0];
+      if (!processedTrack) {
+        source.disconnect();
+        duckGain.disconnect();
+        return rawTrack;
+      }
+
+      this.screenSource = source;
+      this.screenDuckGain = duckGain;
+      this.screenDest = dest;
+      this.screenDuckRawTrack = rawTrack;
+      this.screenDuckHoldFrames = 0;
+
+      const sampleBuf = new Uint8Array(256);
+      this.screenDuckTimer = window.setInterval(() => {
+        if (!this.screenDuckGain || !this.ctx || rawTrack.readyState !== 'live') return;
+
+        let remoteActive = false;
+        for (const [k, ch] of this.channels.entries()) {
+          if (!k.endsWith(':voice') || !ch.analyser) continue;
+          ch.analyser.getByteTimeDomainData(sampleBuf);
+          let sumSq = 0;
+          for (let i = 0; i < sampleBuf.length; i++) {
+            const v = ((sampleBuf[i] ?? 128) - 128) / 128;
+            sumSq += v * v;
+          }
+          const rms = Math.sqrt(sumSq / sampleBuf.length);
+          if (rms > 0.012) {
+            remoteActive = true;
+            break;
+          }
+        }
+
+        const now = this.ctx.currentTime;
+        if (remoteActive) {
+          this.screenDuckHoldFrames = 7; // ~280ms hold to cover brief pauses between syllables
+          this.screenDuckGain.gain.setTargetAtTime(0.14, now, 0.015);
+        } else if (this.screenDuckHoldFrames > 0) {
+          this.screenDuckHoldFrames--;
+        } else {
+          this.screenDuckGain.gain.setTargetAtTime(1.0, now, 0.08);
+        }
+      }, 40);
+
+      return processedTrack;
+    } catch {
+      return rawTrack;
+    }
+  }
+
+  stopScreenAudioAntiEcho(): void {
+    if (this.screenDuckTimer !== null) {
+      window.clearInterval(this.screenDuckTimer);
+      this.screenDuckTimer = null;
+    }
+    try {
+      this.screenSource?.disconnect();
+      this.screenDuckGain?.disconnect();
+      this.screenDest?.stream.getTracks().forEach((t) => t.stop());
+      this.screenDuckRawTrack?.stop();
+    } catch {
+      // Ignore cleanup errors
+    }
+    this.screenSource = null;
+    this.screenDuckGain = null;
+    this.screenDest = null;
+    this.screenDuckRawTrack = null;
+    this.screenDuckHoldFrames = 0;
+  }
+
   destroy(): void {
+    this.stopScreenAudioAntiEcho();
     this.stopLocalVad();
     for (const key of [...this.channels.keys()]) {
       this.detachRemoteStream(key);

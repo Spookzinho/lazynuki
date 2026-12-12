@@ -26,6 +26,7 @@ export interface TransportCallbacks {
   onRemoteStreamRemoved: (socketId: string, kind: StreamKind) => void;
   onTelemetry: (telemetry: Record<string, PeerTelemetry>) => void;
   onScreenEndedExternally: () => void;
+  transformScreenAudioTrack?: (track: MediaStreamTrack) => MediaStreamTrack;
 }
 
 /**
@@ -44,6 +45,7 @@ export interface MediaTransportAdapter {
     codec: PreferredCodec,
     includeSystemAudio: boolean,
     restrictOwnAudio?: boolean,
+    antiEchoDucking?: boolean,
   ): Promise<MediaStream>;
   updateScreenQuality(preset: ScreenQualityPreset, codec: PreferredCodec): Promise<void>;
   stopScreenShare(): Promise<void>;
